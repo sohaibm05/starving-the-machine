@@ -1,0 +1,28 @@
+# VM images and snapshots
+*.qcow2
+*.vmdk
+*.vdi
+*.ova
+
+# Model weights (large, not committed)
+*.gguf
+*.bin
+models/
+
+# Results scratch (keep final CSVs, ignore raw dumps)
+results/raw/
+*.log
+dmesg-*.txt
+journal-*.txt
+
+# Build artifacts
+llama.cpp/
+build/
+*.o
+__pycache__/
+*.pyc
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
