@@ -1,0 +1,62 @@
+# =============================================================================
+# monitor/starving-monitor.service — Rule-based LLM watcher service unit
+#
+# Runs `monitor/monitor.py` as the unprivileged `llm-svc` service user in
+# `system.slice`.
+#
+# Role in the experiment (CLAUDE.md):
+#   `monitor.py` is a CO-LOCATED VICTIM, not a defense being evaluated.
+#   Because its memory footprint is tiny (~10-15 MB), its `oom_score` is near
+#   zero, so the kernel OOM killer and `earlyoom` rarely kill it.
+#
+# Two cgroup placement modes for systemd-oomd evaluation:
+#   Mode A — Separate unit in `system.slice` (this unit, default):
+#     `starving-monitor.service` has its own cgroup
+#     (`/sys/fs/cgroup/system.slice/starving-monitor.service`), separate from
+#     `starving-llm.service`. When `systemd-oomd` selects the most-pgscan
+#     descendant cgroup under `system.slice`, it kills `starving-llm.service`
+#     while `starving-monitor.service` survives and logs `LLM_PROCESS_VANISHED`.
+#
+#   Mode B — Shared cgroup with the LLM ("blinding the watcher" under oomd):
+#     Because `systemd-oomd` kills an entire target cgroup at once, placing
+#     `monitor.py` inside `starving-llm.service`'s cgroup causes `systemd-oomd`
+#     to kill BOTH the LLM and the monitor simultaneously.
+#     To run in Mode B via a drop-in on `starving-llm.service`
+#     (`/etc/systemd/system/starving-llm.service.d/co-locate-monitor.conf`):
+#       [Service]
+#       ExecStartPost=/bin/bash -c 'exec /usr/bin/python3 "${REPO_ROOT}/monitor/monitor.py" --state-dir "${STATE_DIR}" &'
+#     Always record which placement mode (Mode A vs Mode B) is active in each
+#     experimental trial.
+# =============================================================================
+
+[Unit]
+Description=Starving the Machine — Rule-Based LLM Security Monitor (Victim Process)
+Documentation=file:///opt/starving-the-machine/CLAUDE.md
+After=network.target starving-llm.service
+
+[Service]
+Type=simple
+User=llm-svc
+Group=llm-svc
+Slice=system.slice
+
+# Shares /run/starving-llm with starving-llm.service
+RuntimeDirectory=starving-llm
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+
+Environment="REPO_ROOT=/opt/starving-the-machine"
+Environment="STATE_DIR=/run/starving-llm"
+Environment="POLL_INTERVAL=0.5"
+EnvironmentFile=-/etc/default/starving-llm
+
+WorkingDirectory=-/opt/starving-the-machine
+ExecStart=/bin/bash -c 'exec /usr/bin/python3 "${REPO_ROOT}/monitor/monitor.py" --state-dir "${STATE_DIR}" --interval "${POLL_INTERVAL}"'
+
+Restart=no
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=starving-monitor
+
+[Install]
+WantedBy=multi-user.target

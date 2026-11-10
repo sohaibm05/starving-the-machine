@@ -1,0 +1,64 @@
+# =============================================================================
+# llm/starving-llm-mlock.service — mmap + mlock LLM victim service unit
+#
+# Runs llama.cpp (llama-server --mlock / llama-cli --mlock) on CPU as the
+# unprivileged `llm-svc` service user in `system.slice`, pinning the GGUF
+# weight pages in RAM.
+#
+# CRITICAL REQUIREMENT (CLAUDE.md):
+#   `LimitMEMLOCK=infinity` MUST be set in this unit, otherwise `mlock()`
+#   partially or completely fails under the default RLIMIT_MEMLOCK (typically
+#   64 KB or 8 MB for unprivileged users), silently invalidating the mlock
+#   experimental arm. `llm/run_llm.sh` verifies `VmLck` in `/proc/PID/status`
+#   on every run and aborts if `VmLck` is below expected model size.
+#
+# Experimental grid protections can be applied via systemd drop-ins in
+# `/etc/systemd/system/starving-llm-mlock.service.d/override.conf`:
+#   [Service]
+#   OOMScoreAdjust=-500
+#   ManagedOOMPreference=avoid
+#   MemoryMin=1400M
+#
+# Note: For `earlyoom` `--avoid`, use `--avoid '(^|/)(llama-server|llama-cli|starving-mon)$'`.
+# For `systemd-oomd` cells, Track A's harness sets `ManagedOOMMemoryPressure=kill`
+# on the monitored slice/unit.
+# =============================================================================
+
+[Unit]
+Description=Starving the Machine — Local LLM Victim Service (mmap + mlock mode)
+Documentation=file:///opt/starving-the-machine/CLAUDE.md
+After=network.target
+Conflicts=starving-llm.service
+
+[Service]
+Type=simple
+User=llm-svc
+Group=llm-svc
+Slice=system.slice
+
+# Required so unprivileged llm-svc can pin the full ~1-2 GB GGUF weights in RAM
+LimitMEMLOCK=infinity
+
+# Creates /run/starving-llm owned by llm-svc:llm-svc
+RuntimeDirectory=starving-llm
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+
+Environment="REPO_ROOT=/opt/starving-the-machine"
+Environment="STATE_DIR=/run/starving-llm"
+Environment="LOAD_MODE=mlock"
+Environment="THREADS=2"
+Environment="CTX_SIZE=2048"
+Environment="N_PREDICT=65536"
+EnvironmentFile=-/etc/default/starving-llm
+
+WorkingDirectory=-/opt/starving-the-machine
+ExecStart=/bin/bash -c 'exec "${REPO_ROOT}/llm/run_llm.sh" --load-mode mlock --threads "${THREADS}" --ctx-size "${CTX_SIZE}" --n-predict "${N_PREDICT}" --state-dir "${STATE_DIR}"'
+
+Restart=no
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=starving-llm-mlock
+
+[Install]
+WantedBy=multi-user.target
