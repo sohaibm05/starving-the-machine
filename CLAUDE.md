@@ -154,7 +154,8 @@ configured from userspace. Keep it that way; it's what makes a two-person,
 
 - **Full Ubuntu VM, NOT WSL2.** systemd-oomd needs systemd + cgroup v2 + PSI,
   flaky/absent on WSL. Disable dynamic memory/ballooning, fix vCPU count, give
-  ~4–6 GB RAM so pressure is cheap to reach.
+  ~4–6 GB RAM so pressure is cheap to reach. Pinned sizing for our host (i7
+  laptop, 16 GB): 4 GB VM, 4 vCPUs, CPU-only inference — see `docs/sizing.md`.
 - OOM timing is noisy — always repeat from a clean snapshot, report medians,
   never single runs.
 - Fix and document `vm.overcommit_memory` and swap up front.
