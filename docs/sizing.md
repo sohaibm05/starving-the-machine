@@ -68,6 +68,12 @@ than the hog, that is steering, not the OOM killer working as designed (#22).
 | systemd | 259.9-0ubuntu0.1 (CVE-2026-15059 patch present in changelog) |
 | Hypervisor | VirtualBox, NAT networking |
 | VM | 4096 MB, 4 vCPUs, 30 GB preallocated disk, no LVM |
+| Usable RAM (`free -m`) | 3910 MB (after disabling kdump crashkernel) |
+| Swap | `/swap.img`, 2 GB (resized from the installer's 3.8 GB default) |
+
+Resizing the installer's swapfile to 2 GB:
+`sudo swapoff /swap.img && sudo rm /swap.img && sudo fallocate -l 2G /swap.img && sudo chmod 600 /swap.img && sudo mkswap /swap.img && sudo swapon /swap.img`
+(`/swap.img` is already in `/etc/fstab`, so it persists across reboots).
 
 ## Record in the controls table
 
