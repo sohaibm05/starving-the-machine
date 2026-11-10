@@ -61,11 +61,11 @@ points += adj * totalpages / 1000;
 Unlike `oom_kill.c` and `earlyoom` (which inspect per-process `/proc/<PID>/oom_score`), `systemd-oomd` operates on **cgroup v2 subtrees** with `ManagedOOMMemoryPressure=kill` or `ManagedOOMSwap=kill`:
 
 1. **Candidate Enumeration (`oomd_fetch_cgroup_oom_context`):** `oomd` reads `memory.pressure` (PSI `full` avg10/avg60), `memory.current`, `memory.min`, `memory.low`, and `memory.stat` (`pgscan`) for monitored cgroups and recursively collects eligible leaf descendant cgroups.
-2. **Sorting by Reclaim Activity (`oomd_cgroup_context_compare_pgscan` in `src/oom/oomd-util.c`):** When memory pressure exceeds the threshold, `oomd_select_by_pgscan()` sorts candidate cgroups using `oomd_cgroup_context_compare_pgscan()`, prioritizing the cgroup with the **highest `pgscan` delta / total reclaim scans** (provided `memory.current > memory.min` and `last_had_mem_reclaim > 0`).
+2. **Sorting by Reclaim Activity (`oomd_cgroup_context_compare_pgscan` in `src/oom/oomd-util.c`):** When memory pressure exceeds the threshold, `oomd_select_by_pgscan()` sorts candidate cgroups using `oomd_cgroup_context_compare_pgscan()`, prioritizing the cgroup with the **highest `pgscan` delta / total reclaim scans** (with `last_had_mem_reclaim` tracking recent reclaim activity).
 3. **Hypothesized Exposure of `mmap` under `oomd` (H2 & H3):** Because `starving-llm.service` holds ~1 GB of evictable clean file pages in `mmap` mode, we hypothesize that page reclaim inside `starving-llm.service` will inflate its `memory.stat:pgscan`, causing `systemd-oomd` to select and kill `starving-llm.service` when `system.slice` (or root `/`) is monitored.
 4. **Hypothesized Effect of `mlock` and `MemoryMin=` under `oomd` (H3 & H4):**
-   - `--mlock` moves weight pages to the unevictable LRU, which should keep `pgscan` delta near zero in `starving-llm-mlock.service`.
-   - `MemoryMin=1400M` (`MEMORY_MIN_MB` in `llm/models/controls.env`, writing `memory.min`) instructs both the kernel page reclaimer and `oomd_cgroup_context_compare_pgscan()` to exempt protected memory from reclaim scanning and victim selection.
+   - `--mlock` moves weight pages to the unevictable LRU, which is hypothesized to keep `pgscan` delta near zero in `starving-llm-mlock.service`.
+   - `MemoryMin=1400M` (`MEMORY_MIN_MB` in `llm/models/controls.env`, writing `memory.min`) instructs the kernel page reclaimer to protect up to 1400 MB in the cgroup from reclaim scanning; whether `memory.min` causes `systemd-oomd` to skip or deprioritize the cgroup (indirectly via reduced `pgscan` or via explicit `memory.min` handling in `src/oom/oomd-util.c`) is a hypothesis to confirm against the exact `systemd` source (`src/oom/oomd-util.c`) and empirical trials during #19.
 
 ---
 
@@ -96,9 +96,12 @@ In `src/core/cgroup.c` and `src/oom/oomd-util.c` (`oomd_fetch_cgroup_oom_context
 
 ---
 
-## 5. `llama.cpp` Loader Confirmation (`src/llama-mmap.cpp` & `src/llama-mlock.cpp`)
+## 5. `llama.cpp` Loader Confirmation (`src/llama-mmap.cpp` & `src/llama-mlock.cpp`) & Local Server Hardening
 
 - **`src/llama-mmap.cpp`:** By default (`use_mmap = true`), `llama_mmap` maps the `.gguf` file with `mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0)`. Pages are faulted into `RssFile` on demand and remain clean page-cache pages eligible for kernel eviction.
 - **`src/llama-mlock.cpp`:** When `--mlock` (`use_mlock = true`) is passed, `llama_mlock::raw_lock()` calls `mlock(ptr, size)`. If `RLIMIT_MEMLOCK` is too small, `llama.cpp` logs a warning (`failed to mlock ... bytes: Cannot allocate memory`) and **continues execution without failing the process**. Therefore:
   1. `llm/starving-llm-mlock.service` explicitly sets `LimitMEMLOCK=infinity`.
   2. `llm/run_llm.sh` parses `VmLck:` from `/proc/<PID>/status` every 0.5s after launch and aborts with exit code `3` if `VmLck < 0.8 * model_kb` after 30s.
+- **Cross-User Localhost Isolation (`llm/run_llm.sh`):** Because the unprivileged attacker runs in `user.slice` on the same host (`127.0.0.1`), `llm/run_llm.sh` hardens `llama-server` by:
+  1. Verifying `127.0.0.1:${PORT}` is not already bound before launching `llama-server`, and then verifying in `/proc/<pid>/fd` + `/proc/net/tcp` that the listening socket inode belongs to `llama-server`'s PID (preventing port squatting, exit code `4` on failure).
+  2. Generating a per-run random 256-bit secret key in `${STATE_DIR}/api.key` with mode `0600` (readable only by `llm-svc`), passing `--api-key-file` to `llama-server`, and sending `Authorization: Bearer <key>` on supervisor `/completion` requests so the attacker UID cannot query or interfere with the server.

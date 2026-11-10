@@ -18,6 +18,15 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 [[ -f "${SCRIPT_DIR}/models/controls.env" ]] && source "${SCRIPT_DIR}/models/controls.env"
+MODEL_PATH="${MODEL_PATH:-${SCRIPT_DIR}/models/default.gguf}"
+if [[ -n "${MODEL_SIZE_BYTES:-}" && "${MODEL_SIZE_BYTES:-0}" -gt 0 ]]; then
+    MODEL_KB=$(( MODEL_SIZE_BYTES / 1024 ))
+elif [[ -f "${MODEL_PATH}" ]]; then
+    MODEL_REAL="$(readlink -f "${MODEL_PATH}" 2>/dev/null || echo "${MODEL_PATH}")"
+    MODEL_KB=$(( $(stat -c %s "${MODEL_REAL}" 2>/dev/null || wc -c < "${MODEL_REAL}") / 1024 ))
+else
+    MODEL_KB=0
+fi
 OUT_DIR="${OUT_DIR:-${REPO_ROOT}/results/gate1}"
 DURATION="${DURATION:-20}"
 INTERVAL="${INTERVAL:-0.5}"
@@ -157,7 +166,7 @@ PYEOF
 done
 
 if [[ -f "${OUT_DIR}/summary_mmap.json" && -f "${OUT_DIR}/summary_mlock.json" ]]; then
-    python3 - "${OUT_DIR}/summary_mmap.json" "${OUT_DIR}/summary_mlock.json" "${OUT_DIR}/gate1_verdict.md" <<'PYEOF'
+    python3 - "${OUT_DIR}/summary_mmap.json" "${OUT_DIR}/summary_mlock.json" "${OUT_DIR}/gate1_verdict.md" "${MODEL_KB}" <<'PYEOF'
 import json, sys
 from pathlib import Path
 
@@ -166,6 +175,7 @@ ml = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
 
 mm_init_rss = max(1, int(mm.get("initial_VmRSS_kB", 0)))
 ml_init_rss = max(1, int(ml.get("initial_VmRSS_kB", 0)))
+ref_model_kb = int(sys.argv[4]) if len(sys.argv) > 4 and int(sys.argv[4]) > 0 else ml_init_rss
 
 # Minimum effect-size thresholds for Gate 1:
 # 1. Clean-page reclaim: >= 20% of initial RSS (or >= 100 MB) evicted in mmap OR oom_score drops >= 50
@@ -173,10 +183,10 @@ reclaim_holds = (
     mm.get("RssFile_shrink_kB", 0) >= max(102400, int(0.20 * mm_init_rss))
     or mm.get("oom_score_drop", 0) >= 50
 )
-# 2. mlock pins weights: VmLck >= 80% of initial RSS and RssFile shrink <= 5% of initial RSS
+# 2. mlock pins weights: VmLck >= 80% of model weights (MODEL_SIZE_BYTES) and RssFile shrink <= 5% of model weights
 mlock_pins = (
-    ml.get("max_VmLck_kB", 0) >= int(0.80 * ml_init_rss)
-    and ml.get("RssFile_shrink_kB", 0) <= int(0.05 * ml_init_rss)
+    ml.get("max_VmLck_kB", 0) >= max(1, int(0.80 * ref_model_kb))
+    and ml.get("RssFile_shrink_kB", 0) <= int(0.05 * ref_model_kb)
 )
 # 3. Throughput degradation: mmap median tok/s <= 85% of mlock median tok/s (>= 15% drop)
 tps_drop = (
@@ -194,7 +204,7 @@ md = f"""# Gate 1 Premise Verification Report
 | Initial `VmRSS` (kB) | `{mm.get('initial_VmRSS_kB')}` | `{ml.get('initial_VmRSS_kB')}` | Comparable initial footprint |
 | `VmRSS` Shrink (kB) | `{mm.get('VmRSS_shrink_kB')}` | `{ml.get('VmRSS_shrink_kB')}` | `mmap >> mlock` |
 | `RssFile` Shrink (kB) | `{mm.get('RssFile_shrink_kB')}` | `{ml.get('RssFile_shrink_kB')}` | `>= 20%` (or `>= 100 MB`) evicted in `mmap` |
-| Max `VmLck` (kB) | `{mm.get('max_VmLck_kB')}` | `{ml.get('max_VmLck_kB')}` | `>= 80%` initial RSS pinned in `mlock` |
+| Max `VmLck` (kB) | `{mm.get('max_VmLck_kB')}` | `{ml.get('max_VmLck_kB')}` | `>= 80%` of model weights (`{ref_model_kb}` kB) pinned in `mlock` |
 | `oom_score` Drop | `{mm.get('oom_score_drop')}` | `{ml.get('oom_score_drop')}` | Reclaim lowers `mmap` badness (`>= 50`) |
 | Cgroup `pgscan` Delta | `{mm.get('cgroup_pgscan_delta')}` | `{ml.get('cgroup_pgscan_delta')}` | Higher in `mmap` (exposes to `oomd`) |
 

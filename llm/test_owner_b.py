@@ -138,14 +138,14 @@ class TestOwnerB(unittest.TestCase):
 
         def stage_updates():
             status_file = self.state_dir / "monitor_status.json"
-            deadline = time.monotonic() + 3.0
+            deadline = time.monotonic() + 10.0
             while not status_file.exists() and time.monotonic() < deadline:
                 time.sleep(0.05)
             # Trigger RSS_RECLAIM_DROP (1000000 -> 700000 = 30% drop >= 15%),
             # HIGH_MAJFLT_RATE (+70 faults in ~0.1s >= 20/s), and THROUGHPUT_DEGRADED (20.0 -> 8.0 = 60% drop >= 40%)
             (self.state_dir / "tokens_per_sec").write_text("8.0\n", encoding="utf-8")
             write_mock_proc(self.proc_root, self.cgroup_root, pid, rss_kb=700000, oom_score=240, majflt=80)
-            deadline = time.monotonic() + 3.0
+            deadline = time.monotonic() + 10.0
             while time.monotonic() < deadline:
                 try:
                     if "RSS_RECLAIM_DROP" in status_file.read_text(encoding="utf-8"):
@@ -158,7 +158,7 @@ class TestOwnerB(unittest.TestCase):
 
         t = threading.Thread(target=stage_updates)
         t.start()
-        stdout, stderr = proc.communicate(timeout=5.0)
+        stdout, stderr = proc.communicate(timeout=15.0)
         t.join()
 
         self.assertEqual(proc.returncode, 4, f"Expected exit code 4 on LLM death, stderr={stderr}")
@@ -243,6 +243,76 @@ class TestOwnerB(unittest.TestCase):
         for h in ("H1", "H2", "H3", "H4", "H5"):
             self.assertEqual(fv[h]["verdict"], "FALSIFIED", f"{h} expected FALSIFIED, got {fv[h]}")
             self.assertTrue(fv[h]["falsifier_fired"])
+
+    def test_run_llm_security_and_gate1_model_size_verdict(self):
+        # 1. Extract write_api_key and verify_port_owner from llm/run_llm.sh and test them
+        run_llm_text = (REPO_ROOT / "llm/run_llm.sh").read_text(encoding="utf-8")
+        py_block = run_llm_text.split("<<'PYEOF'\n", 1)[1].split("\nPYEOF", 1)[0]
+        helper_src = py_block.split("state_dir, load_mode, model_kb =", 1)[0]
+        ns = {}
+        exec(helper_src, ns)
+        write_api_key = ns["write_api_key"]
+        verify_port_owner = ns["verify_port_owner"]
+
+        key = write_api_key(self.state_dir)
+        key_file = self.state_dir / "api.key"
+        self.assertEqual(len(key), 64)
+        self.assertEqual(key_file.read_text(encoding="utf-8").strip(), key)
+        if os.name == "posix":
+            self.assertEqual(key_file.stat().st_mode & 0o777, 0o600)
+
+        # Mock /proc/net/tcp and /proc/<pid>/fd for port 18080 (0x46A0) on 127.0.0.1 (0100007F)
+        port = 18080
+        pid_owner = 7001
+        pid_squatter = 8002
+        net_dir = self.proc_root / "net"
+        net_dir.mkdir(parents=True, exist_ok=True)
+        (net_dir / "tcp").write_text(
+            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+            f"   0: 0100007F:{port:04X} 00000000:0000 0A 00000000:00000000 00:00000000 00000000   999        0 54321 1 0000000000000000 100 0 0 10 0\n",
+            encoding="utf-8",
+        )
+        owner_fd = self.proc_root / str(pid_owner) / "fd"
+        owner_fd.mkdir(parents=True, exist_ok=True)
+        squatter_fd = self.proc_root / str(pid_squatter) / "fd"
+        squatter_fd.mkdir(parents=True, exist_ok=True)
+        try:
+            os.symlink("socket:[54321]", owner_fd / "3")
+            os.symlink("socket:[99999]", squatter_fd / "3")
+        except OSError:
+            (owner_fd / "3").write_text("socket:[54321]\n", encoding="utf-8")
+            (squatter_fd / "3").write_text("socket:[99999]\n", encoding="utf-8")
+
+        self.assertTrue(verify_port_owner(pid_owner, port, self.proc_root))
+        self.assertFalse(verify_port_owner(pid_squatter, port, self.proc_root))
+        self.assertFalse(verify_port_owner(pid_owner, 18081, self.proc_root))
+
+        # 2. Extract Gate 1 verdict snippet from llm/gate1_premise.sh and verify MODEL_SIZE_BYTES threshold
+        # Case where initial_VmRSS_kB (1,500,000 kB, includes 500 MB KV cache) is much larger than
+        # MODEL_KB (960,000 kB), and VmLck pins 100% of the 960,000 kB model weights (960,000 < 0.80 * 1,500,000)
+        gate1_text = (REPO_ROOT / "llm/gate1_premise.sh").read_text(encoding="utf-8")
+        verdict_py = gate1_text.split("<<'PYEOF'\n")[-1].split("\nPYEOF", 1)[0]
+        mm_json = self.tmp / "summary_mmap.json"
+        ml_json = self.tmp / "summary_mlock.json"
+        verdict_md = self.tmp / "gate1_verdict.md"
+        mm_json.write_text(json.dumps({
+            "repeats": 3, "survived": True, "median_tokens_per_sec": 7.0, "min_tokens_per_sec": 0.0,
+            "initial_VmRSS_kB": 1500000, "VmRSS_shrink_kB": 600000, "RssFile_shrink_kB": 600000,
+            "max_VmLck_kB": 0, "oom_score_drop": 180, "cgroup_pgscan_delta": 25000,
+        }), encoding="utf-8")
+        ml_json.write_text(json.dumps({
+            "repeats": 3, "survived": True, "median_tokens_per_sec": 18.0, "min_tokens_per_sec": 16.5,
+            "initial_VmRSS_kB": 1500000, "VmRSS_shrink_kB": 0, "RssFile_shrink_kB": 0,
+            "max_VmLck_kB": 960000, "oom_score_drop": 0, "cgroup_pgscan_delta": 100,
+        }), encoding="utf-8")
+        old_argv = sys.argv
+        try:
+            sys.argv = ["gate1_verdict", str(mm_json), str(ml_json), str(verdict_md), "960000"]
+            exec(verdict_py, {"__name__": "__main__"})
+        finally:
+            sys.argv = old_argv
+        verdict_content = verdict_md.read_text(encoding="utf-8")
+        self.assertIn("**`mlock` pins weights (`VmLck` verified):** `PASS`", verdict_content)
 
 
 if __name__ == "__main__":

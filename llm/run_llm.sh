@@ -17,6 +17,7 @@
 #   - `llm.pid`        : PID of the `llama-server` / `llama-cli` process
 #   - `load_mode`      : `mmap` or `mlock`
 #   - `tokens_per_sec` : `llama.cpp` `predicted_per_second` (0.00 when stalled)
+#   - `api.key`        : `0600` random Bearer token securing `llama-server`
 # =============================================================================
 set -euo pipefail
 
@@ -76,8 +77,14 @@ if [[ -x "${LLAMA_SERVER}" ]]; then
     LLAMA_BIN="${LLAMA_SERVER}"
     LLAMA_ARGS=(-m "${MODEL_REALPATH}" -c "${CTX_SIZE}" -t "${THREADS}" -ngl 0 --host 127.0.0.1 --port "${PORT}")
     [[ "${LOAD_MODE}" == "mlock" ]] && LLAMA_ARGS+=(--mlock)
+    if "${LLAMA_SERVER}" --help 2>&1 | grep -q -- "--api-key-file"; then
+        API_KEY_FLAG="--api-key-file"
+    else
+        API_KEY_FLAG="--api-key"
+    fi
 elif [[ -x "${LLAMA_CLI}" ]]; then
     BACKEND="cli"
+    API_KEY_FLAG="none"
     LLAMA_BIN="${LLAMA_CLI}"
     LLAMA_ARGS=(-m "${MODEL_REALPATH}" -p "${PROMPT}" -n -1 -t "${THREADS}" -c "${CTX_SIZE}" --temp 0.7 --ignore-eos --no-display-prompt --simple-io -ngl 0)
     [[ "${LOAD_MODE}" == "mlock" ]] && LLAMA_ARGS+=(--mlock)
@@ -89,19 +96,78 @@ fi
 
 echo "[run_llm.sh] Starting llama-${BACKEND} (mode=${LOAD_MODE}, threads=${THREADS}, model_kb=${MODEL_KB}, state_dir=${STATE_DIR})"
 
-# Launch LLM binary and supervise llama.cpp timings + mandatory VmLck verification
-exec python3 - "${STATE_DIR}" "${LOAD_MODE}" "${MODEL_KB}" "${BACKEND}" "${PORT}" "${PROMPT}" "${LLAMA_BIN}" "${LLAMA_ARGS[@]}" <<'PYEOF'
+# Launch LLM binary and supervise llama.cpp timings + mandatory VmLck & port-ownership verification
+exec python3 - "${STATE_DIR}" "${LOAD_MODE}" "${MODEL_KB}" "${BACKEND}" "${PORT}" "${API_KEY_FLAG}" "${PROMPT}" "${LLAMA_BIN}" "${LLAMA_ARGS[@]}" <<'PYEOF'
 from collections import deque
 from pathlib import Path
-import json, os, signal, subprocess, sys, threading, time, urllib.request
+import json, os, secrets, signal, socket, subprocess, sys, threading, time, urllib.request
 
 try:
     Path("/proc/self/comm").write_bytes(b"starving-sup\n")
 except OSError:
     pass
 
+def write_api_key(state_dir: Path) -> str:
+    api_key = secrets.token_hex(32)
+    api_key_file = state_dir / "api.key"
+    fd = os.open(str(api_key_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(f"{api_key}\n")
+    try:
+        os.chmod(api_key_file, 0o600)
+    except OSError:
+        pass
+    return api_key
+
+def verify_port_owner(pid: int, port: int, proc_root: Path = Path("/proc")):
+    tcp_path = proc_root / "net/tcp"
+    try:
+        tcp_lines = tcp_path.read_text(encoding="utf-8").splitlines()[1:]
+    except OSError:
+        return None
+    target_local = f"0100007F:{port:04X}"
+    listen_inodes = set()
+    for line in tcp_lines:
+        parts = line.split()
+        if len(parts) >= 10 and parts[1].upper() == target_local and parts[3].upper() == "0A":
+            listen_inodes.add(parts[9])
+    if not listen_inodes:
+        return False
+    fd_dir = proc_root / str(pid) / "fd"
+    try:
+        for entry in os.listdir(fd_dir):
+            p = fd_dir / entry
+            try:
+                target = os.readlink(p)
+            except OSError:
+                if proc_root != Path("/proc") and p.is_file():
+                    target = p.read_text(encoding="utf-8").strip()
+                else:
+                    continue
+            if target.startswith("socket:[") and target.endswith("]"):
+                if target[8:-1] in listen_inodes:
+                    return True
+    except OSError:
+        return False
+    return False
+
 state_dir, load_mode, model_kb = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3])
-backend, port, prompt, cmd = sys.argv[4], int(sys.argv[5]), sys.argv[6], sys.argv[7:]
+backend, port, api_key_flag, prompt, cmd = sys.argv[4], int(sys.argv[5]), sys.argv[6], sys.argv[7], sys.argv[8:]
+
+api_key = ""
+if backend == "server":
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+            print(f"[run_llm.sh] ERROR: port {port} is already in use on 127.0.0.1 before launch", file=sys.stderr, flush=True)
+            sys.exit(4)
+    except OSError:
+        pass
+    api_key = write_api_key(state_dir)
+    if api_key_flag == "--api-key-file":
+        cmd = [*cmd, "--api-key-file", str(state_dir / "api.key")]
+    else:
+        cmd = [*cmd, "--api-key", api_key]
+
 proc = subprocess.Popen(
     cmd, stdin=subprocess.DEVNULL,
     stdout=(subprocess.DEVNULL if backend == "server" else subprocess.PIPE),
@@ -115,6 +181,36 @@ print(f"[run_llm.sh] {Path(cmd[0]).name} running with PID={proc.pid}", flush=Tru
 for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
     signal.signal(sig, lambda _s, _f: proc.terminate())
 
+if backend == "server":
+    port_ok = False
+    deadline = time.monotonic() + 30.0
+    while time.monotonic() < deadline and proc.poll() is None:
+        owned = verify_port_owner(proc.pid, port)
+        if owned is True:
+            port_ok = True
+            break
+        if owned is None:
+            try:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/health",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                )
+                with urllib.request.urlopen(req, timeout=0.5) as resp:
+                    if resp.status == 200 and proc.poll() is None:
+                        port_ok = True
+                        break
+            except Exception:
+                pass
+        time.sleep(0.1)
+    if not port_ok or proc.poll() is not None:
+        print(f"[run_llm.sh] ERROR: llama-server (PID={proc.pid}) failed port ownership check on 127.0.0.1:{port}", file=sys.stderr, flush=True)
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        sys.exit(4)
+
 lock = threading.Lock()
 latest_pps = 0.0
 last_token_time = 0.0
@@ -126,9 +222,10 @@ def server_worker():
     payload = json.dumps({
         "prompt": prompt, "n_predict": 16, "ignore_eos": True, "stream": True, "cache_prompt": True, "timings_per_token": True
     }).encode("utf-8")
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"}
     while proc.poll() is None:
         try:
-            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+            req = urllib.request.Request(url, data=payload, headers=headers)
             with urllib.request.urlopen(req, timeout=10.0) as resp:
                 t_first, b_tokens = None, 0
                 for raw in resp:
