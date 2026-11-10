@@ -1,0 +1,63 @@
+# =============================================================================
+# llm/starving-llm.service — Plain mmap LLM victim service unit
+#
+# Runs llama.cpp (llama-cli) on CPU as the unprivileged `llm-svc` service user
+# in `system.slice`, separate from the attacker in `user.slice`.
+#
+# Load mode: plain `mmap` (clean file-backed weight pages can be reclaimed
+# under memory pressure, shrinking RssFile/oom_score and causing page re-faults).
+#
+# Experimental grid protections can be applied via systemd drop-ins in
+# `/etc/systemd/system/starving-llm.service.d/override.conf`:
+#   [Service]
+#   # 1. Kernel OOM killer + earlyoom protection:
+#   OOMScoreAdjust=-500
+#
+#   # 2. systemd-oomd preference (note: check systemd version ownership rules
+#   #    for non-root User=llm-svc if CGroup is not root-owned):
+#   ManagedOOMPreference=avoid
+#
+#   # 3. cgroup v2 reclaim protection (test MemoryMin OR MemoryLow):
+#   MemoryMin=1500M
+#   MemoryLow=1500M
+#
+# Note: Restart=no is deliberate so an OOM kill is recorded cleanly without
+# systemd respawning the victim mid-trial.
+# =============================================================================
+
+[Unit]
+Description=Starving the Machine — Local LLM Victim Service (mmap mode)
+Documentation=file:///opt/starving-the-machine/CLAUDE.md
+After=network.target
+
+[Service]
+Type=simple
+User=llm-svc
+Group=llm-svc
+Slice=system.slice
+
+# Creates /run/starving-llm owned by llm-svc:llm-svc
+RuntimeDirectory=starving-llm
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+
+Environment="REPO_ROOT=/opt/starving-the-machine"
+Environment="STATE_DIR=/run/starving-llm"
+Environment="LOAD_MODE=mmap"
+Environment="THREADS=2"
+Environment="CTX_SIZE=2048"
+Environment="N_PREDICT=65536"
+EnvironmentFile=-/etc/default/starving-llm
+
+WorkingDirectory=-/opt/starving-the-machine
+ExecStart=/bin/bash -c 'exec "${REPO_ROOT}/llm/run_llm.sh" --load-mode "${LOAD_MODE}" --threads "${THREADS}" --ctx-size "${CTX_SIZE}" --n-predict "${N_PREDICT}" --state-dir "${STATE_DIR}"'
+
+# Keep standard memlock limit for plain mmap mode (compare with starving-llm-mlock.service)
+# Use drop-ins for OOMScoreAdjust, ManagedOOMPreference, MemoryMin, MemoryLow
+Restart=no
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=starving-llm
+
+[Install]
+WantedBy=multi-user.target

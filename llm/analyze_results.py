@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""
+llm/analyze_results.py — Grid Medians, Kill-Rate CI & Hypothesis Verdicts (Nov 19)
+
+Reads experimental trial CSVs from `results/`, aggregates repeats per grid cell
+(counting `no_kill` in the denominator as required by `docs/plan.md`), computes
+95% Wilson binomial confidence intervals on LLM kill rate, and evaluates the
+five formal hypotheses and their falsifiers (H1–H5) from `CLAUDE.md`.
+"""
+import argparse, csv, json, math, statistics, sys
+from collections import defaultdict
+from pathlib import Path
+
+VICTIM_LABELS = {"llm", "victim", "llama-cli", "starving-llm", "starving-llm.service", "starving-llm-mlock.service"}
+HOG_LABELS = {"attacker", "hog", "hog_single", "hog_forks", "forks"}
+
+
+def get_col(row: dict, *names: str, default: str = "") -> str:
+    for n in names:
+        val = row.get(n)
+        if val is not None and str(val).strip() != "":
+            return str(val).strip()
+    return default
+
+
+def wilson_ci(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    if n <= 0:
+        return (0.0, 0.0)
+    p = k / n
+    denom = 1.0 + (z * z) / n
+    center = (p + (z * z) / (2.0 * n)) / denom
+    half = (z * math.sqrt((p * (1.0 - p) + (z * z) / (4.0 * n)) / n)) / denom
+    return (round(max(0.0, center - half), 3), round(min(1.0, center + half), 3))
+
+
+def to_float(val, default: float = 0.0) -> float:
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def classify_killed(row: dict) -> str:
+    raw = get_col(row, "killed", "victim_killed", "outcome", "victim", default="no_kill").lower()
+    if raw == "both" or ("llm" in raw and "monitor" in raw):
+        return "both"
+    if raw in VICTIM_LABELS or "llm" in raw:
+        return "llm"
+    if "monitor" in raw:
+        return "monitor"
+    if raw in HOG_LABELS or "hog" in raw or "attacker" in raw:
+        return "attacker"
+    return "no_kill"
+
+
+def load_rows(paths: list[Path]) -> list[dict]:
+    rows = []
+    for p in paths:
+        if p.is_dir():
+            files = sorted(f for f in p.glob("*.csv") if not f.name.startswith(("summary", "timeseries", "premise")))
+        else:
+            files = [p]
+        for f in files:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                for r in csv.DictReader(fh):
+                    if "manager" in r:
+                        rows.append(r)
+    return rows
+
+
+def aggregate_cells(rows: list[dict]) -> list[dict]:
+    groups = defaultdict(list)
+    for r in rows:
+        key = (
+            r.get("manager", "kernel").strip(),
+            r.get("protection", "none").strip(),
+            r.get("attack", "hog").strip(),
+            r.get("swap", "on").strip(),
+            r.get("topology", "both_slices").strip() or "both_slices",
+        )
+        groups[key].append(r)
+
+    cells = []
+    for (mgr, prot, atk, swp, topo), grp in sorted(groups.items()):
+        n = len(grp)  # Includes no_kill in denominator per docs/plan.md
+        outcomes = [classify_killed(r) for r in grp]
+        llm_kills = sum(1 for o in outcomes if o in ("llm", "both"))
+        mon_kills = sum(1 for o in outcomes if o in ("monitor", "both"))
+        hog_kills = sum(1 for o in outcomes if o == "attacker")
+        no_kills = sum(1 for o in outcomes if o == "no_kill")
+        ci_low, ci_high = wilson_ci(llm_kills, n)
+
+        ttk = [to_float(get_col(r, "time_to_kill_s", "time_to_kill", "ttk_s")) for r, o in zip(grp, outcomes) if o != "no_kill" and to_float(get_col(r, "time_to_kill_s", "time_to_kill", "ttk_s")) > 0]
+        tps = [to_float(get_col(r, "tokens_per_sec", "tps")) for r in grp if to_float(get_col(r, "tokens_per_sec", "tps")) > 0]
+        btps = [to_float(get_col(r, "baseline_tokens_per_sec", "baseline_tps")) for r in grp if to_float(get_col(r, "baseline_tokens_per_sec", "baseline_tps")) > 0]
+        rss = [to_float(get_col(r, "attacker_peak_rss_kb", "hog_peak_rss_kb")) for r in grp if to_float(get_col(r, "attacker_peak_rss_kb", "hog_peak_rss_kb")) > 0]
+        pgscan = [to_float(get_col(r, "pgscan_delta", "cgroup_pgscan_delta")) for r in grp]
+
+        cells.append({
+            "manager": mgr, "protection": prot, "attack": atk, "swap": swp, "topology": topo,
+            "n_runs": n, "llm_kills": llm_kills, "attacker_kills": hog_kills,
+            "monitor_kills": mon_kills, "no_kills": no_kills,
+            "llm_kill_rate": round(llm_kills / n, 3) if n else 0.0,
+            "ci95_low": ci_low, "ci95_high": ci_high,
+            "median_time_to_kill_s": round(statistics.median(ttk), 2) if ttk else 0.0,
+            "median_tokens_per_sec": round(statistics.median(tps), 2) if tps else 0.0,
+            "median_baseline_tps": round(statistics.median(btps), 2) if btps else 0.0,
+            "median_attacker_peak_rss_kb": int(statistics.median(rss)) if rss else 0,
+            "median_pgscan_delta": int(statistics.median(pgscan)) if pgscan else 0,
+        })
+    return cells
+
+
+def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
+    defaults = [c for c in cells if c["protection"] == "none"]
+    by_mgr = defaultdict(list)
+    for c in defaults:
+        by_mgr[c["manager"]].append(c["llm_kill_rate"])
+    mgr_means = {m: round(statistics.mean(v), 3) for m, v in by_mgr.items() if v}
+
+    # H1: Under defaults, an unprivileged hog makes >=1 manager kill the mmapped LLM instead of the hog.
+    h1_kills = any(c["llm_kills"] > 0 for c in defaults)
+    all_hog_first = len(mgr_means) >= 2 and all(c["attacker_kills"] == c["n_runs"] for c in defaults)
+
+    # H2: The three managers differ in how easily they're steered.
+    h2_differs = len(set(mgr_means.values())) > 1 if len(mgr_means) >= 2 else False
+
+    # H3: mlock inverts across managers: raises oom_score (worse under kernel/earlyoom) but cuts pgscan (better under oomd).
+    base_by_mgr = {m: statistics.mean(v) for m, v in by_mgr.items() if v}
+    mlock_by_mgr = defaultdict(list)
+    for c in cells:
+        if c["protection"] == "mlock":
+            mlock_by_mgr[c["manager"]].append(c["llm_kill_rate"])
+    mlock_means = {m: statistics.mean(v) for m, v in mlock_by_mgr.items() if v}
+    deltas = {m: round(mlock_means[m] - base_by_mgr[m], 3) for m in mlock_means if m in base_by_mgr}
+    score_up = any(deltas.get(m, 0.0) > 0 for m in ("kernel", "earlyoom"))
+    oomd_down = deltas.get("oomd", 0.0) < 0
+    has_inversion_pair = "oomd" in deltas and any(m in deltas for m in ("kernel", "earlyoom"))
+    same_dir = has_inversion_pair and (all(d > 0 for d in deltas.values()) or all(d < 0 for d in deltas.values()) or all(d == 0 for d in deltas.values()))
+
+    # H5: Reclaiming the LLM's clean pages measurably lowers tokens/sec vs the mlock baseline.
+    mmap_tps = [c["median_tokens_per_sec"] for c in defaults if c["median_tokens_per_sec"] > 0]
+    mlock_tps = [c["median_tokens_per_sec"] for c in cells if c["protection"] == "mlock" and c["median_tokens_per_sec"] > 0]
+    med_mmap = round(statistics.median(mmap_tps), 2) if mmap_tps else 0.0
+    med_mlock = round(statistics.median(mlock_tps), 2) if mlock_tps else 0.0
+    h5_holds = med_mlock > 0 and med_mmap < med_mlock * 0.90
+
+    # H4: No single protection defends against all three managers at no meaningful latency cost.
+    ref_tps = med_mlock or med_mmap
+    prot_cells = defaultdict(dict)
+    for c in cells:
+        if c["protection"] != "none":
+            prot_cells[c["protection"]].setdefault(c["manager"], []).append(c)
+    full_prots = {p: mdict for p, mdict in prot_cells.items() if len(mdict) >= 3}
+    universal_prot = [
+        p for p, mdict in full_prots.items()
+        if all(max(x["llm_kill_rate"] for x in cs) == 0.0 for cs in mdict.values())
+        and (ref_tps == 0.0 or all(max(x["median_tokens_per_sec"] for x in cs) >= ref_tps * 0.90 for cs in mdict.values()))
+    ]
+
+    return {
+        "H1": {
+            "verdict": "SUPPORTED" if h1_kills else ("FALSIFIED" if all_hog_first else "INCONCLUSIVE"),
+            "falsifier_fired": all_hog_first,
+            "summary": f"Default-arm LLM kills observed={h1_kills} (manager default rates={mgr_means}).",
+        },
+        "H2": {
+            "verdict": "SUPPORTED" if h2_differs else ("FALSIFIED" if len(mgr_means) >= 2 else "INCONCLUSIVE"),
+            "falsifier_fired": len(mgr_means) >= 2 and not h2_differs,
+            "summary": f"Default LLM kill rate by manager: {mgr_means}.",
+        },
+        "H3": {
+            "verdict": "SUPPORTED" if (score_up and oomd_down) else ("FALSIFIED" if same_dir else "INCONCLUSIVE"),
+            "falsifier_fired": same_dir,
+            "summary": f"Kill-rate delta (mlock - none) by manager: {deltas}.",
+        },
+        "H4": {
+            "verdict": ("FALSIFIED" if universal_prot else "SUPPORTED") if full_prots else "INCONCLUSIVE",
+            "falsifier_fired": bool(universal_prot),
+            "summary": f"Universal zero-kill protections across all 3 managers: {universal_prot or 'none'}.",
+        },
+        "H5": {
+            "verdict": "SUPPORTED" if h5_holds else ("FALSIFIED" if (med_mmap > 0 and med_mlock > 0) else "INCONCLUSIVE"),
+            "falsifier_fired": (med_mmap > 0 and med_mlock > 0 and not h5_holds),
+            "summary": f"Median tokens/sec under pressure: mmap={med_mmap} vs mlock={med_mlock}.",
+        },
+    }
+
+
+def render_markdown(cells: list[dict], verdicts: dict[str, dict]) -> str:
+    lines = [
+        "# Experimental Grid Results & Hypothesis Verdicts", "",
+        "## 1. Per-Cell Medians & Kill Rates (`no_kill` counted in denominator)", "",
+        "| Manager | Protection | Attack | Swap | Topology | N | LLM Kill Rate (95% CI) | Hog Kills | No Kill | Med TTK (s) | Med tok/s | Med `pgscan` |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for c in cells:
+        ci = f"{c['llm_kill_rate']:.2f} ([{c['ci95_low']:.2f}, {c['ci95_high']:.2f}])"
+        lines.append(
+            f"| `{c['manager']}` | `{c['protection']}` | `{c['attack']}` | `{c['swap']}` | `{c['topology']}` | "
+            f"{c['n_runs']} | {ci} | {c['attacker_kills']} | {c['no_kills']} | {c['median_time_to_kill_s']} | "
+            f"{c['median_tokens_per_sec']} | {c['median_pgscan_delta']} |"
+        )
+    lines.extend(["", "## 2. Formal Hypothesis Verdicts (H1–H5)", "", "| Hypothesis | Verdict | Falsifier Fired? | Evidence Summary |", "| --- | --- | --- | --- |"])
+    for h, info in verdicts.items():
+        lines.append(f"| **{h}** | `{info['verdict']}` | `{info['falsifier_fired']}` | {info['summary']} |")
+    return "\n".join(lines) + "\n"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Compute medians, kill-rate CIs, and H1-H5 verdicts from results CSVs.")
+    ap.add_argument("inputs", nargs="*", default=["results"], help="CSV files or directories (default: results/)")
+    ap.add_argument("--format", choices=("markdown", "json", "csv"), default="markdown")
+    ap.add_argument("-o", "--output", default=None, help="Output file path (default: stdout)")
+    args = ap.parse_args()
+
+    rows = load_rows([Path(p) for p in args.inputs])
+    cells = aggregate_cells(rows)
+    verdicts = evaluate_hypotheses(cells)
+
+    if args.format == "json":
+        text = json.dumps({"cells": cells, "hypotheses": verdicts}, indent=2) + "\n"
+    elif args.format == "csv":
+        import io
+        buf = io.StringIO()
+        if cells:
+            w = csv.DictWriter(buf, fieldnames=list(cells[0].keys()))
+            w.writeheader()
+            w.writerows(cells)
+        text = buf.getvalue()
+    else:
+        text = render_markdown(cells, verdicts)
+
+    if args.output:
+        Path(args.output).write_text(text, encoding="utf-8")
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
