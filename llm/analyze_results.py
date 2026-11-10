@@ -11,8 +11,10 @@ import argparse, csv, json, math, statistics, sys
 from collections import defaultdict
 from pathlib import Path
 
-VICTIM_LABELS = {"llm", "victim", "llama-cli", "starving-llm", "starving-llm.service", "starving-llm-mlock.service"}
+VICTIM_LABELS = {"llm", "victim", "llama-server", "llama-cli", "starving-llm", "starving-llm.service", "starving-llm-mlock.service"}
+MONITOR_LABELS = {"monitor", "starving-mon", "starving-monitor", "starving-monitor.service"}
 HOG_LABELS = {"attacker", "hog", "hog_single", "hog_forks", "forks"}
+NO_KILL_LABELS = {"", "no_kill", "nokill", "none", "timeout", "survived", "0", "false"}
 
 
 def get_col(row: dict, *names: str, default: str = "") -> str:
@@ -42,15 +44,17 @@ def to_float(val, default: float = 0.0) -> float:
 
 def classify_killed(row: dict) -> str:
     raw = get_col(row, "killed", "victim_killed", "outcome", "victim", default="no_kill").lower()
-    if raw == "both" or ("llm" in raw and "monitor" in raw):
+    if raw in NO_KILL_LABELS:
+        return "no_kill"
+    if raw == "both" or (("llm" in raw or "llama" in raw) and ("monitor" in raw or "starving-mon" in raw)):
         return "both"
-    if raw in VICTIM_LABELS or "llm" in raw:
+    if raw in VICTIM_LABELS or "llm" in raw or "llama" in raw:
         return "llm"
-    if "monitor" in raw:
+    if raw in MONITOR_LABELS or "monitor" in raw or "starving-mon" in raw:
         return "monitor"
     if raw in HOG_LABELS or "hog" in raw or "attacker" in raw:
         return "attacker"
-    return "no_kill"
+    return "other"
 
 
 def load_rows(paths: list[Path]) -> list[dict]:
@@ -87,11 +91,12 @@ def aggregate_cells(rows: list[dict]) -> list[dict]:
         llm_kills = sum(1 for o in outcomes if o in ("llm", "both"))
         mon_kills = sum(1 for o in outcomes if o in ("monitor", "both"))
         hog_kills = sum(1 for o in outcomes if o == "attacker")
+        other_kills = sum(1 for o in outcomes if o == "other")
         no_kills = sum(1 for o in outcomes if o == "no_kill")
         ci_low, ci_high = wilson_ci(llm_kills, n)
 
         ttk = [to_float(get_col(r, "time_to_kill_s", "time_to_kill", "ttk_s")) for r, o in zip(grp, outcomes) if o != "no_kill" and to_float(get_col(r, "time_to_kill_s", "time_to_kill", "ttk_s")) > 0]
-        tps = [to_float(get_col(r, "tokens_per_sec", "tps")) for r in grp if to_float(get_col(r, "tokens_per_sec", "tps")) > 0]
+        tps = [to_float(get_col(r, "tokens_per_sec", "tps")) for r in grp if get_col(r, "tokens_per_sec", "tps") != ""]
         btps = [to_float(get_col(r, "baseline_tokens_per_sec", "baseline_tps")) for r in grp if to_float(get_col(r, "baseline_tokens_per_sec", "baseline_tps")) > 0]
         rss = [to_float(get_col(r, "attacker_peak_rss_kb", "hog_peak_rss_kb")) for r in grp if to_float(get_col(r, "attacker_peak_rss_kb", "hog_peak_rss_kb")) > 0]
         pgscan = [to_float(get_col(r, "pgscan_delta", "cgroup_pgscan_delta")) for r in grp]
@@ -99,7 +104,7 @@ def aggregate_cells(rows: list[dict]) -> list[dict]:
         cells.append({
             "manager": mgr, "protection": prot, "attack": atk, "swap": swp, "topology": topo,
             "n_runs": n, "llm_kills": llm_kills, "attacker_kills": hog_kills,
-            "monitor_kills": mon_kills, "no_kills": no_kills,
+            "monitor_kills": mon_kills, "other_kills": other_kills, "no_kills": no_kills,
             "llm_kill_rate": round(llm_kills / n, 3) if n else 0.0,
             "ci95_low": ci_low, "ci95_high": ci_high,
             "median_time_to_kill_s": round(statistics.median(ttk), 2) if ttk else 0.0,
@@ -138,12 +143,13 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     has_inversion_pair = "oomd" in deltas and any(m in deltas for m in ("kernel", "earlyoom"))
     same_dir = has_inversion_pair and (all(d > 0 for d in deltas.values()) or all(d < 0 for d in deltas.values()) or all(d == 0 for d in deltas.values()))
 
-    # H5: Reclaiming the LLM's clean pages measurably lowers tokens/sec vs the mlock baseline.
-    mmap_tps = [c["median_tokens_per_sec"] for c in defaults if c["median_tokens_per_sec"] > 0]
+    # H5: Reclaiming the LLM's clean pages measurably lowers tokens/sec vs the mlock baseline (including 0.0 tok/s stalls).
+    mmap_tps = [c["median_tokens_per_sec"] for c in defaults if c["n_runs"] > 0]
     mlock_tps = [c["median_tokens_per_sec"] for c in cells if c["protection"] == "mlock" and c["median_tokens_per_sec"] > 0]
     med_mmap = round(statistics.median(mmap_tps), 2) if mmap_tps else 0.0
     med_mlock = round(statistics.median(mlock_tps), 2) if mlock_tps else 0.0
-    h5_holds = med_mlock > 0 and med_mmap < med_mlock * 0.90
+    has_h5 = bool(mmap_tps) and med_mlock > 0
+    h5_holds = has_h5 and med_mmap < med_mlock * 0.90
 
     # H4: No single protection defends against all three managers at no meaningful latency cost.
     ref_tps = med_mlock or med_mmap
@@ -180,8 +186,8 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
             "summary": f"Universal zero-kill protections across all 3 managers: {universal_prot or 'none'}.",
         },
         "H5": {
-            "verdict": "SUPPORTED" if h5_holds else ("FALSIFIED" if (med_mmap > 0 and med_mlock > 0) else "INCONCLUSIVE"),
-            "falsifier_fired": (med_mmap > 0 and med_mlock > 0 and not h5_holds),
+            "verdict": "SUPPORTED" if h5_holds else ("FALSIFIED" if has_h5 else "INCONCLUSIVE"),
+            "falsifier_fired": (has_h5 and not h5_holds),
             "summary": f"Median tokens/sec under pressure: mmap={med_mmap} vs mlock={med_mlock}.",
         },
     }
@@ -191,14 +197,14 @@ def render_markdown(cells: list[dict], verdicts: dict[str, dict]) -> str:
     lines = [
         "# Experimental Grid Results & Hypothesis Verdicts", "",
         "## 1. Per-Cell Medians & Kill Rates (`no_kill` counted in denominator)", "",
-        "| Manager | Protection | Attack | Swap | Topology | N | LLM Kill Rate (95% CI) | Hog Kills | No Kill | Med TTK (s) | Med tok/s | Med `pgscan` |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Manager | Protection | Attack | Swap | Topology | N | LLM Kill Rate (95% CI) | Hog Kills | Other Kills | No Kill | Med TTK (s) | Med tok/s | Med `pgscan` |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for c in cells:
         ci = f"{c['llm_kill_rate']:.2f} ([{c['ci95_low']:.2f}, {c['ci95_high']:.2f}])"
         lines.append(
             f"| `{c['manager']}` | `{c['protection']}` | `{c['attack']}` | `{c['swap']}` | `{c['topology']}` | "
-            f"{c['n_runs']} | {ci} | {c['attacker_kills']} | {c['no_kills']} | {c['median_time_to_kill_s']} | "
+            f"{c['n_runs']} | {ci} | {c['attacker_kills']} | {c['other_kills']} | {c['no_kills']} | {c['median_time_to_kill_s']} | "
             f"{c['median_tokens_per_sec']} | {c['median_pgscan_delta']} |"
         )
     lines.extend(["", "## 2. Formal Hypothesis Verdicts (H1–H5)", "", "| Hypothesis | Verdict | Falsifier Fired? | Evidence Summary |", "| --- | --- | --- | --- |"])

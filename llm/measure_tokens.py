@@ -93,7 +93,7 @@ def sample(pid: int, state_dir: Path, start_mono: float) -> dict:
 
 def summarize(rows: list) -> dict:
     alive = [r for r in rows if r["alive"]]
-    tps = [r["tokens_per_sec"] for r in alive if r["tokens_per_sec"] > 0]
+    tps = [float(r["tokens_per_sec"]) for r in alive]
     rss = [r["VmRSS_kB"] for r in alive if r["VmRSS_kB"] > 0]
     rfile = [r["RssFile_kB"] for r in alive if r["VmRSS_kB"] > 0]
     oom = [r["oom_score"] for r in alive if r["VmRSS_kB"] > 0]

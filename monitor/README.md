@@ -15,7 +15,7 @@ A lightweight rule-based process monitor that watches the LLM's `/proc/<PID>/sta
 
 | File | Purpose |
 | --- | --- |
-| `monitor.py` | Polls `/proc/<PID>/status` (`VmRSS`, `VmLck`, `RssFile`, `oom_score`), `/proc/<PID>/stat` (`majflt` rate), and `/run/starving-llm/tokens_per_sec`. Emits JSON logs and updates `/run/starving-llm/monitor_status.json`. |
+| `monitor.py` | Sets its `/proc/self/comm` process name to `starving-mon` (so kernel `dmesg`, `earlyoom` journal logs, and `earlyoom --avoid '(^|/)(llama-server|llama-cli|starving-mon)$'` distinguish it from generic `python3`), polls `/proc/<PID>/status` (`VmRSS`, `VmLck`, `RssFile`, `oom_score`), `/proc/<PID>/stat` (`majflt` rate), and `/run/starving-llm/tokens_per_sec`, emits JSON logs, and updates `/run/starving-llm/monitor_status.json`. |
 | `starving-monitor.service` | systemd unit running `monitor.py` as `User=llm-svc` in `Slice=system.slice`. |
 
 ---

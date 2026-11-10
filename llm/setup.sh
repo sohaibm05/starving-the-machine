@@ -5,7 +5,8 @@
 # Target: Ubuntu 24.04 VM (systemd + cgroup v2 + PSI, CPU-only).
 #   1. Installs prerequisites (cmake, earlyoom, systemd-oomd, etc.)
 #   2. Creates the unprivileged `llm-svc` service user (for system.slice)
-#   3. Builds llama.cpp (`llama-cli`, `llama-bench`) with -DGGML_CUDA=OFF
+#   3. Builds llama.cpp (`llama-server`, `llama-cli`, `llama-bench`) at a
+#      pinned commit with -DGGML_CUDA=OFF
 #   4. Downloads a small Q4_K_M GGUF model and links /opt/starving-the-machine
 #   5. Records experimental controls to llm/models/controls.env
 # =============================================================================
@@ -17,8 +18,11 @@ LLAMA_DIR="${SCRIPT_DIR}/llama.cpp"
 MODELS_DIR="${SCRIPT_DIR}/models"
 
 SERVICE_USER="${SERVICE_USER:-llm-svc}"
+LLAMA_CPP_COMMIT="${LLAMA_CPP_COMMIT:-b4762}"
 MODEL_NAME="${MODEL_NAME:-Qwen2.5-1.5B-Instruct-Q4_K_M.gguf}"
 MODEL_URL="${MODEL_URL:-https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf}"
+HOG_SIZE_MB="${HOG_SIZE_MB:-2560}"
+MEMORY_MIN_MB="${MEMORY_MIN_MB:-1400}"
 [[ ${EUID:-$(id -u)} -ne 0 ]] && SUDO="sudo" || SUDO=""
 
 log() { printf '[setup.sh] %s\n' "$*"; }
@@ -37,18 +41,24 @@ if ! id -u "${SERVICE_USER}" >/dev/null 2>&1; then
         --shell /usr/sbin/nologin "${SERVICE_USER}"
 fi
 
-# 3. Clone and build llama.cpp (CPU-only)
+# 3. Clone and build llama.cpp at pinned commit (CPU-only)
 if [[ ! -d "${LLAMA_DIR}/.git" ]]; then
-    log "Cloning llama.cpp..."
-    git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "${LLAMA_DIR}"
+    log "Cloning llama.cpp at pinned ref '${LLAMA_CPP_COMMIT}'..."
+    git clone --depth 1 --branch "${LLAMA_CPP_COMMIT}" https://github.com/ggml-org/llama.cpp.git "${LLAMA_DIR}" || {
+        git clone https://github.com/ggml-org/llama.cpp.git "${LLAMA_DIR}"
+        git -C "${LLAMA_DIR}" checkout "${LLAMA_CPP_COMMIT}"
+    }
+else
+    log "Checking out pinned llama.cpp ref '${LLAMA_CPP_COMMIT}'..."
+    git -C "${LLAMA_DIR}" fetch --depth 1 origin "${LLAMA_CPP_COMMIT}" && git -C "${LLAMA_DIR}" checkout FETCH_HEAD
 fi
 
-if [[ ! -x "${LLAMA_DIR}/build/bin/llama-cli" || "${FORCE_REBUILD:-0}" == "1" ]]; then
-    log "Building llama-cli and llama-bench (CPU-only, -DGGML_CUDA=OFF)..."
+if [[ ! -x "${LLAMA_DIR}/build/bin/llama-server" || ! -x "${LLAMA_DIR}/build/bin/llama-cli" || "${FORCE_REBUILD:-0}" == "1" ]]; then
+    log "Building llama-server, llama-cli, and llama-bench (CPU-only, -DGGML_CUDA=OFF)..."
     cmake -S "${LLAMA_DIR}" -B "${LLAMA_DIR}/build" \
         -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=OFF -DGGML_METAL=OFF \
-        -DGGML_VULKAN=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=OFF
-    cmake --build "${LLAMA_DIR}/build" --config Release --target llama-cli llama-bench -j "$(nproc 2>/dev/null || echo 2)"
+        -DGGML_VULKAN=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=ON
+    cmake --build "${LLAMA_DIR}/build" --config Release --target llama-server llama-cli llama-bench -j "$(nproc 2>/dev/null || echo 2)"
 fi
 
 # 4. Download Q4_K_M GGUF model and configure /opt/starving-the-machine symlink
@@ -85,10 +95,14 @@ SWAP_TOTAL_MB=$(( $(awk '/^SwapTotal:/ {print $2}' /proc/meminfo 2>/dev/null || 
 VM_OVERCOMMIT_MEMORY=$(cat /proc/sys/vm/overcommit_memory 2>/dev/null || echo unknown)
 VM_OVERCOMMIT_RATIO=$(cat /proc/sys/vm/overcommit_ratio 2>/dev/null || echo unknown)
 SERVICE_USER=${SERVICE_USER}
+LLAMA_CPP_REF=${LLAMA_CPP_COMMIT}
+LLAMA_CPP_COMMIT=$(git -C "${LLAMA_DIR}" rev-parse HEAD 2>/dev/null || echo "${LLAMA_CPP_COMMIT}")
 MODEL_NAME=${MODEL_NAME}
 MODEL_PATH=${MODEL_PATH}
 MODEL_SIZE_BYTES=${MODEL_BYTES}
 MODEL_SHA256=${MODEL_SHA256}
+HOG_SIZE_MB=${HOG_SIZE_MB}
+MEMORY_MIN_MB=${MEMORY_MIN_MB}
 EOF
 
 log "Recorded controls to ${CONTROLS_FILE}:"

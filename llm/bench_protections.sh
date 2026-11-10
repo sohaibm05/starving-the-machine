@@ -12,11 +12,13 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+[[ -f "${SCRIPT_DIR}/models/controls.env" ]] && source "${SCRIPT_DIR}/models/controls.env"
 OUT_DIR="${OUT_DIR:-${REPO_ROOT}/results}"
 DURATION="${DURATION:-15}"
 REST_SEC="${REST_SEC:-5}"
 INTERVAL="${INTERVAL:-0.5}"
-HOG_MB="${HOG_MB:-}"
+HOG_MB="${HOG_MB:-${HOG_SIZE_MB:-2560}}"
+MEMORY_MIN_MB="${MEMORY_MIN_MB:-1400}"
 STATE_DIR="${STATE_DIR:-}"
 PROTECTIONS="${PROTECTIONS:-none oom_score_adj avoid memory_min mlock}"
 DROPIN="/etc/systemd/system/starving-llm.service.d/99-bench-prot.conf"
@@ -26,18 +28,15 @@ while [[ $# -gt 0 ]]; do
         --protections) PROTECTIONS="$2"; shift 2 ;;
         --duration)    DURATION="$2"; shift 2 ;;
         --hog-mb)      HOG_MB="$2"; shift 2 ;;
+        --memory-min)  MEMORY_MIN_MB="$2"; shift 2 ;;
         --out-dir)     OUT_DIR="$2"; shift 2 ;;
         --state-dir)   STATE_DIR="$2"; shift 2 ;;
-        -h|--help)     echo "Usage: $0 [--protections LIST] [--duration SEC] [--hog-mb MB] [--out-dir DIR] [--state-dir DIR]"; exit 0 ;;
+        -h|--help)     echo "Usage: $0 [--protections LIST] [--duration SEC] [--hog-mb MB] [--memory-min MB] [--out-dir DIR] [--state-dir DIR]"; exit 0 ;;
         *)             echo "[bench_protections.sh] ERROR: Unknown option: $1" >&2; exit 2 ;;
     esac
 done
 
 mkdir -p "${OUT_DIR}/protections"
-if [[ -z "${HOG_MB}" ]]; then
-    AVAIL_MB=$(( $(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || echo 1572864) / 1024 ))
-    HOG_MB=$(( AVAIL_MB > 400 ? AVAIL_MB - 256 : 512 ))
-fi
 
 HOG_PID=""; BG_LLM_PID=""
 cleanup() {
@@ -77,7 +76,7 @@ start_protection() {
         case "${prot}" in
             oom_score_adj) printf "[Service]\nOOMScoreAdjust=-500\n" > "${DROPIN}" ;;
             avoid)         printf "[Service]\nManagedOOMPreference=avoid\n" > "${DROPIN}" ;;
-            memory_min)    printf "[Service]\nMemoryMin=1500M\n" > "${DROPIN}" ;;
+            memory_min)    printf "[Service]\nMemoryMin=%sM\n" "${MEMORY_MIN_MB}" > "${DROPIN}" ;;
         esac
         systemctl daemon-reload; sync; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
         [[ "${mode}" == "mlock" ]] && { systemctl stop starving-llm.service 2>/dev/null || true; systemctl restart starving-llm-mlock.service; } \
@@ -87,7 +86,14 @@ start_protection() {
         "${SCRIPT_DIR}/run_llm.sh" --load-mode "${mode}" ${STATE_DIR:+--state-dir "${STATE_DIR}"} >/dev/null 2>&1 &
         BG_LLM_PID=$!
     fi
-    sleep 2
+    local sdir="${STATE_DIR:-/run/starving-llm}"
+    [[ ! -d "${sdir}" ]] && sdir="/tmp/starving-llm"
+    for _ in {1..60}; do
+        [[ -s "${sdir}/llm.pid" ]] && kill -0 "$(cat "${sdir}/llm.pid" 2>/dev/null)" 2>/dev/null \
+            && awk '{exit !($1 > 0)}' "${sdir}/tokens_per_sec" 2>/dev/null && break
+        sleep 0.5
+    done
+    sleep 1
 }
 
 S_ARGS=(); [[ -n "${STATE_DIR}" ]] && S_ARGS+=(--state-dir "${STATE_DIR}")

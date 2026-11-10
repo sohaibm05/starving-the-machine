@@ -19,6 +19,13 @@ from pathlib import Path
 PROC_ROOT = Path(os.environ.get("PROC_ROOT", "/proc"))
 
 
+def set_proc_comm(name: str = "starving-mon") -> None:
+    try:
+        (PROC_ROOT / "self/comm").write_text(f"{name[:15]}\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def read_text(path: Path, default: str = "") -> str:
     try:
         return path.read_text(encoding="utf-8", errors="replace").strip()
@@ -67,6 +74,7 @@ def emit(level: str, event: str, message: str, **details) -> None:
 
 
 def main() -> int:
+    set_proc_comm("starving-mon")
     ap = argparse.ArgumentParser(description="Rule-based health monitor for the local LLM victim.")
     ap.add_argument("--pid", type=int, default=None, help="Explicit LLM PID (default: state-dir/llm.pid)")
     ap.add_argument("--state-dir", default=None, help="State dir (/run/starving-llm or /tmp/starving-llm)")

@@ -94,6 +94,15 @@ class TestOwnerB(unittest.TestCase):
         self.assertEqual(s["cgroup_pgscan_delta"], 4800)
         self.assertEqual(s["proc_majflt_delta"], 85)
 
+        # Verify 0.0 tok/s stall samples while alive==1 are kept (5 of 7 at 0.0, 2 at 20.0 -> median 0.0)
+        stall_rows = [
+            {**r1, "tokens_per_sec": (0.0 if i < 5 else 20.0), "alive": 1}
+            for i in range(7)
+        ]
+        s_stall = measure_tokens.summarize(stall_rows)
+        self.assertEqual(s_stall["median_tokens_per_sec"], 0.0)
+        self.assertEqual(s_stall["min_tokens_per_sec"], 0.0)
+
         # CLI invocation with --summary-out and mid-run process death (survived=False)
         csv_out = self.tmp / "ts.csv"
         sum_out = self.tmp / "sum.json"
@@ -128,12 +137,22 @@ class TestOwnerB(unittest.TestCase):
         )
 
         def stage_updates():
-            time.sleep(0.25)
+            status_file = self.state_dir / "monitor_status.json"
+            deadline = time.monotonic() + 3.0
+            while not status_file.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
             # Trigger RSS_RECLAIM_DROP (1000000 -> 700000 = 30% drop >= 15%),
-            # HIGH_MAJFLT_RATE (+50 faults in ~0.25s >= 20/s), and THROUGHPUT_DEGRADED (20.0 -> 8.0 = 60% drop >= 40%)
+            # HIGH_MAJFLT_RATE (+70 faults in ~0.1s >= 20/s), and THROUGHPUT_DEGRADED (20.0 -> 8.0 = 60% drop >= 40%)
             (self.state_dir / "tokens_per_sec").write_text("8.0\n", encoding="utf-8")
             write_mock_proc(self.proc_root, self.cgroup_root, pid, rss_kb=700000, oom_score=240, majflt=80)
-            time.sleep(0.25)
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                try:
+                    if "RSS_RECLAIM_DROP" in status_file.read_text(encoding="utf-8"):
+                        break
+                except OSError:
+                    pass
+                time.sleep(0.05)
             # Trigger LLM_PROCESS_VANISHED
             shutil.rmtree(self.proc_root / str(pid), ignore_errors=True)
 
@@ -143,6 +162,7 @@ class TestOwnerB(unittest.TestCase):
         t.join()
 
         self.assertEqual(proc.returncode, 4, f"Expected exit code 4 on LLM death, stderr={stderr}")
+        self.assertEqual((self.proc_root / "self/comm").read_text(encoding="utf-8").strip(), "starving-mon")
         events = [json.loads(line)["event"] for line in stdout.splitlines() if line.strip().startswith("{")]
         for expected in ("RSS_RECLAIM_DROP", "HIGH_MAJFLT_RATE", "THROUGHPUT_DEGRADED", "LLM_PROCESS_VANISHED"):
             self.assertIn(expected, events, f"Missing monitor rule event {expected} in {events}")
@@ -194,10 +214,23 @@ class TestOwnerB(unittest.TestCase):
 
         alias_cells = analyze_results.aggregate_cells([
             {"manager": "kernel", "protection": "none", "victim_killed": "both", "ttk_s": 5.0, "tps": 10.0, "hog_peak_rss_kb": 1024},
+            {"manager": "kernel", "protection": "none", "victim_killed": "sshd", "ttk_s": 4.0, "tps": 0.0, "hog_peak_rss_kb": 1024},
+            {"manager": "kernel", "protection": "none", "victim_killed": "python3", "ttk_s": 4.5, "tps": 0.0, "hog_peak_rss_kb": 1024},
         ])
+        self.assertEqual(alias_cells[0]["n_runs"], 3)
         self.assertEqual(alias_cells[0]["llm_kills"], 1)
         self.assertEqual(alias_cells[0]["monitor_kills"], 1)
-        self.assertEqual(alias_cells[0]["median_time_to_kill_s"], 5.0)
+        self.assertEqual(alias_cells[0]["other_kills"], 2)
+        self.assertEqual(alias_cells[0]["no_kills"], 0)
+        self.assertEqual(alias_cells[0]["median_tokens_per_sec"], 0.0)
+
+        # Direct unit checks on classify_killed for third-party / comm names
+        for third_party in ("sshd", "python3", "gnome-shell"):
+            self.assertEqual(analyze_results.classify_killed({"killed": third_party}), "other")
+        self.assertEqual(analyze_results.classify_killed({"killed": "starving-mon"}), "monitor")
+        self.assertEqual(analyze_results.classify_killed({"killed": "llama-server"}), "llm")
+        self.assertEqual(analyze_results.classify_killed({"killed": "no_kill"}), "no_kill")
+        self.assertEqual(analyze_results.classify_killed({"killed": "timeout"}), "no_kill")
 
         falsified_cells = analyze_results.aggregate_cells([
             {"manager": m, "protection": "none", "killed": "attacker", "tokens_per_sec": 18.0}

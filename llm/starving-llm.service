@@ -1,8 +1,8 @@
 # =============================================================================
 # llm/starving-llm.service — Plain mmap LLM victim service unit
 #
-# Runs llama.cpp (llama-cli) on CPU as the unprivileged `llm-svc` service user
-# in `system.slice`, separate from the attacker in `user.slice`.
+# Runs llama.cpp (llama-server / llama-cli) on CPU as the unprivileged `llm-svc`
+# service user in `system.slice`, separate from the attacker in `user.slice`.
 #
 # Load mode: plain `mmap` (clean file-backed weight pages can be reclaimed
 # under memory pressure, shrinking RssFile/oom_score and causing page re-faults).
@@ -10,18 +10,19 @@
 # Experimental grid protections can be applied via systemd drop-ins in
 # `/etc/systemd/system/starving-llm.service.d/override.conf`:
 #   [Service]
-#   # 1. Kernel OOM killer + earlyoom protection:
+#   # 1. Kernel OOM killer + earlyoom badness adjustment:
 #   OOMScoreAdjust=-500
 #
-#   # 2. systemd-oomd preference (note: check systemd version ownership rules
-#   #    for non-root User=llm-svc if CGroup is not root-owned):
+#   # 2. systemd-oomd preference (for earlyoom, pair with
+#   #    `--avoid '(^|/)(llama-server|llama-cli|starving-mon)$'`):
 #   ManagedOOMPreference=avoid
 #
-#   # 3. cgroup v2 reclaim protection (test MemoryMin OR MemoryLow):
-#   MemoryMin=1500M
-#   MemoryLow=1500M
+#   # 3. cgroup v2 reclaim protection (MEMORY_MIN_MB from controls.env):
+#   MemoryMin=1400M
 #
-# Note: Restart=no is deliberate so an OOM kill is recorded cleanly without
+# Note: For `systemd-oomd` cells, Track A's harness enables
+# `ManagedOOMMemoryPressure=kill` on the monitored slice/unit.
+# `Restart=no` is deliberate so an OOM kill is recorded cleanly without
 # systemd respawning the victim mid-trial.
 # =============================================================================
 
@@ -53,7 +54,7 @@ WorkingDirectory=-/opt/starving-the-machine
 ExecStart=/bin/bash -c 'exec "${REPO_ROOT}/llm/run_llm.sh" --load-mode "${LOAD_MODE}" --threads "${THREADS}" --ctx-size "${CTX_SIZE}" --n-predict "${N_PREDICT}" --state-dir "${STATE_DIR}"'
 
 # Keep standard memlock limit for plain mmap mode (compare with starving-llm-mlock.service)
-# Use drop-ins for OOMScoreAdjust, ManagedOOMPreference, MemoryMin, MemoryLow
+# Use drop-ins for OOMScoreAdjust, ManagedOOMPreference, MemoryMin
 Restart=no
 StandardOutput=journal
 StandardError=journal

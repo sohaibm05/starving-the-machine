@@ -1,8 +1,9 @@
 # =============================================================================
 # llm/starving-llm-mlock.service — mmap + mlock LLM victim service unit
 #
-# Runs llama.cpp (llama-cli --mlock) on CPU as the unprivileged `llm-svc`
-# service user in `system.slice`, pinning the GGUF weight pages in RAM.
+# Runs llama.cpp (llama-server --mlock / llama-cli --mlock) on CPU as the
+# unprivileged `llm-svc` service user in `system.slice`, pinning the GGUF
+# weight pages in RAM.
 #
 # CRITICAL REQUIREMENT (CLAUDE.md):
 #   `LimitMEMLOCK=infinity` MUST be set in this unit, otherwise `mlock()`
@@ -16,8 +17,11 @@
 #   [Service]
 #   OOMScoreAdjust=-500
 #   ManagedOOMPreference=avoid
-#   MemoryMin=1500M
-#   MemoryLow=1500M
+#   MemoryMin=1400M
+#
+# Note: For `earlyoom` `--avoid`, use `--avoid '(^|/)(llama-server|llama-cli|starving-mon)$'`.
+# For `systemd-oomd` cells, Track A's harness sets `ManagedOOMMemoryPressure=kill`
+# on the monitored slice/unit.
 # =============================================================================
 
 [Unit]

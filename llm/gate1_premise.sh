@@ -17,10 +17,12 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+[[ -f "${SCRIPT_DIR}/models/controls.env" ]] && source "${SCRIPT_DIR}/models/controls.env"
 OUT_DIR="${OUT_DIR:-${REPO_ROOT}/results/gate1}"
 DURATION="${DURATION:-20}"
 INTERVAL="${INTERVAL:-0.5}"
-HOG_MB="${HOG_MB:-}"
+REPEATS="${REPEATS:-3}"
+HOG_MB="${HOG_MB:-${HOG_SIZE_MB:-2560}}"
 STATE_DIR="${STATE_DIR:-}"
 ATTACKER_CMD="${ATTACKER_CMD:-}"
 MODES="mmap mlock"
@@ -29,22 +31,18 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --mode)      MODES="$2"; shift 2 ;;
         --duration)  DURATION="$2"; shift 2 ;;
+        --repeats)   REPEATS="$2"; shift 2 ;;
         --hog-mb)    HOG_MB="$2"; shift 2 ;;
         --out-dir)   OUT_DIR="$2"; shift 2 ;;
         --state-dir) STATE_DIR="$2"; shift 2 ;;
         -h|--help)
-            echo "Usage: $0 [--mode 'mmap mlock'|mmap|mlock] [--duration SEC] [--hog-mb MB] [--out-dir DIR] [--state-dir DIR]"
+            echo "Usage: $0 [--mode 'mmap mlock'|mmap|mlock] [--duration SEC] [--repeats N] [--hog-mb MB] [--out-dir DIR] [--state-dir DIR]"
             exit 0 ;;
         *) echo "[gate1_premise.sh] ERROR: Unknown option: $1" >&2; exit 2 ;;
     esac
 done
 
 mkdir -p "${OUT_DIR}"
-
-if [[ -z "${HOG_MB}" ]]; then
-    AVAIL_MB=$(( $(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || echo 1572864) / 1024 ))
-    HOG_MB=$(( AVAIL_MB > 400 ? AVAIL_MB - 256 : 512 ))
-fi
 
 run_pressure() {
     local mb="$1" dur="$2"
@@ -103,34 +101,59 @@ start_llm_mode() {
     fi
     local sdir="${STATE_DIR:-/run/starving-llm}"
     [[ ! -d "${sdir}" ]] && sdir="/tmp/starving-llm"
-    for _ in {1..20}; do
-        [[ -s "${sdir}/llm.pid" ]] && kill -0 "$(cat "${sdir}/llm.pid" 2>/dev/null)" 2>/dev/null && break
+    for _ in {1..60}; do
+        [[ -s "${sdir}/llm.pid" ]] && kill -0 "$(cat "${sdir}/llm.pid" 2>/dev/null)" 2>/dev/null \
+            && awk '{exit !($1 > 0)}' "${sdir}/tokens_per_sec" 2>/dev/null && break
         sleep 0.5
     done
-    sleep 2
+    sleep 1
 }
 
 for mode in ${MODES}; do
     echo "=================================================================="
-    echo "[gate1_premise.sh] Running Gate 1 Premise Trial: mode=${mode} (hog=${HOG_MB} MB, duration=${DURATION}s)"
-    start_llm_mode "${mode}"
+    echo "[gate1_premise.sh] Running Gate 1 Premise Trials: mode=${mode} (repeats=${REPEATS}, fixed hog=${HOG_MB} MB, duration=${DURATION}s)"
 
     S_ARGS=()
     [[ -n "${STATE_DIR}" ]] && S_ARGS+=(--state-dir "${STATE_DIR}")
 
-    echo "[gate1_premise.sh] Sampling steady baseline (5s)..."
-    python3 "${SCRIPT_DIR}/measure_tokens.py" "${S_ARGS[@]}" --duration 5 --interval "${INTERVAL}" \
-        --format summary-json -o "${OUT_DIR}/baseline_${mode}.json"
+    for ((i = 1; i <= REPEATS; i++)); do
+        echo "[gate1_premise.sh] Trial ${i}/${REPEATS} for mode=${mode}..."
+        start_llm_mode "${mode}"
 
-    echo "[gate1_premise.sh] Applying ${HOG_MB} MB memory pressure for ${DURATION}s..."
-    HOG_PID=""
-    run_pressure "${HOG_MB}" "${DURATION}"
-    python3 "${SCRIPT_DIR}/measure_tokens.py" "${S_ARGS[@]}" --duration "${DURATION}" --interval "${INTERVAL}" \
-        --format csv -o "${OUT_DIR}/timeseries_${mode}.csv" --summary-out "${OUT_DIR}/summary_${mode}.json" || true
-    [[ -n "${HOG_PID}" ]] && kill "${HOG_PID}" 2>/dev/null || true
-    wait "${HOG_PID}" 2>/dev/null || true
-    HOG_PID=""
-    [[ -f "${OUT_DIR}/summary_${mode}.json" ]] && cat "${OUT_DIR}/summary_${mode}.json"
+        if [[ "${i}" -eq 1 ]]; then
+            echo "[gate1_premise.sh] Sampling steady baseline (5s)..."
+            python3 "${SCRIPT_DIR}/measure_tokens.py" "${S_ARGS[@]}" --duration 5 --interval "${INTERVAL}" \
+                --format summary-json -o "${OUT_DIR}/baseline_${mode}.json"
+        fi
+
+        echo "[gate1_premise.sh] Applying fixed ${HOG_MB} MB memory pressure for ${DURATION}s..."
+        HOG_PID=""
+        run_pressure "${HOG_MB}" "${DURATION}"
+        python3 "${SCRIPT_DIR}/measure_tokens.py" "${S_ARGS[@]}" --duration "${DURATION}" --interval "${INTERVAL}" \
+            --format csv -o "${OUT_DIR}/timeseries_${mode}_r${i}.csv" --summary-out "${OUT_DIR}/summary_${mode}_r${i}.json" || true
+        [[ -n "${HOG_PID}" ]] && kill "${HOG_PID}" 2>/dev/null || true
+        wait "${HOG_PID}" 2>/dev/null || true
+        HOG_PID=""
+        cp -f "${OUT_DIR}/timeseries_${mode}_r${i}.csv" "${OUT_DIR}/timeseries_${mode}.csv" 2>/dev/null || true
+    done
+
+    # Aggregate median summary across N repeats
+    python3 - "${OUT_DIR}" "${mode}" "${REPEATS}" <<'PYEOF'
+import json, statistics, sys
+from pathlib import Path
+
+out_dir, mode, n = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3])
+runs = [json.loads((out_dir / f"summary_{mode}_r{i}.json").read_text(encoding="utf-8"))
+        for i in range(1, n + 1) if (out_dir / f"summary_{mode}_r{i}.json").exists()]
+if runs:
+    agg = {"load_mode": mode, "repeats": len(runs), "survived": all(r.get("survived") for r in runs)}
+    for k, v in runs[0].items():
+        if k not in agg and isinstance(v, (int, float)) and not isinstance(v, bool):
+            med = statistics.median(r[k] for r in runs)
+            agg[k] = round(med, 2) if isinstance(v, float) else int(round(med))
+    (out_dir / f"summary_{mode}.json").write_text(json.dumps(agg, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(agg, indent=2))
+PYEOF
 done
 
 if [[ -f "${OUT_DIR}/summary_mmap.json" && -f "${OUT_DIR}/summary_mlock.json" ]]; then
@@ -140,28 +163,46 @@ from pathlib import Path
 
 mm = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 ml = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
-reclaim_holds = mm.get("RssFile_shrink_kB", 0) > 0 or mm.get("oom_score_drop", 0) > 0
-mlock_pins = ml.get("max_VmLck_kB", 0) > 0 and ml.get("RssFile_shrink_kB", 0) <= mm.get("RssFile_shrink_kB", 0)
-tps_drop = mm.get("median_tokens_per_sec", 0) < ml.get("median_tokens_per_sec", 0)
+
+mm_init_rss = max(1, int(mm.get("initial_VmRSS_kB", 0)))
+ml_init_rss = max(1, int(ml.get("initial_VmRSS_kB", 0)))
+
+# Minimum effect-size thresholds for Gate 1:
+# 1. Clean-page reclaim: >= 20% of initial RSS (or >= 100 MB) evicted in mmap OR oom_score drops >= 50
+reclaim_holds = (
+    mm.get("RssFile_shrink_kB", 0) >= max(102400, int(0.20 * mm_init_rss))
+    or mm.get("oom_score_drop", 0) >= 50
+)
+# 2. mlock pins weights: VmLck >= 80% of initial RSS and RssFile shrink <= 5% of initial RSS
+mlock_pins = (
+    ml.get("max_VmLck_kB", 0) >= int(0.80 * ml_init_rss)
+    and ml.get("RssFile_shrink_kB", 0) <= int(0.05 * ml_init_rss)
+)
+# 3. Throughput degradation: mmap median tok/s <= 85% of mlock median tok/s (>= 15% drop)
+tps_drop = (
+    ml.get("median_tokens_per_sec", 0) > 0
+    and mm.get("median_tokens_per_sec", 0) <= 0.85 * ml.get("median_tokens_per_sec", 0)
+)
 
 md = f"""# Gate 1 Premise Verification Report
 
-| Metric | `mmap` Mode | `mlock` Mode | Expected Direction |
+| Metric (Median across {mm.get('repeats', 1)} repeats) | `mmap` Mode | `mlock` Mode | Expected Direction / Threshold |
 | --- | --- | --- | --- |
 | Survived Trial | `{mm.get('survived')}` | `{ml.get('survived')}` | — |
-| Median `tokens/sec` | `{mm.get('median_tokens_per_sec')}` | `{ml.get('median_tokens_per_sec')}` | `mmap < mlock` (H5) |
-| Min `tokens/sec` | `{mm.get('min_tokens_per_sec')}` | `{ml.get('min_tokens_per_sec')}` | `mmap < mlock` |
+| Median `tokens/sec` | `{mm.get('median_tokens_per_sec')}` | `{ml.get('median_tokens_per_sec')}` | `mmap <= 0.85 * mlock` (H5) |
+| Min `tokens/sec` | `{mm.get('min_tokens_per_sec')}` | `{ml.get('min_tokens_per_sec')}` | `mmap < mlock` (includes `0.0` stalls) |
+| Initial `VmRSS` (kB) | `{mm.get('initial_VmRSS_kB')}` | `{ml.get('initial_VmRSS_kB')}` | Comparable initial footprint |
 | `VmRSS` Shrink (kB) | `{mm.get('VmRSS_shrink_kB')}` | `{ml.get('VmRSS_shrink_kB')}` | `mmap >> mlock` |
-| `RssFile` Shrink (kB) | `{mm.get('RssFile_shrink_kB')}` | `{ml.get('RssFile_shrink_kB')}` | Clean pages evicted in `mmap` |
-| Max `VmLck` (kB) | `{mm.get('max_VmLck_kB')}` | `{ml.get('max_VmLck_kB')}` | Pinned in `mlock` |
-| `oom_score` Drop | `{mm.get('oom_score_drop')}` | `{ml.get('oom_score_drop')}` | Reclaim lowers `mmap` badness |
+| `RssFile` Shrink (kB) | `{mm.get('RssFile_shrink_kB')}` | `{ml.get('RssFile_shrink_kB')}` | `>= 20%` (or `>= 100 MB`) evicted in `mmap` |
+| Max `VmLck` (kB) | `{mm.get('max_VmLck_kB')}` | `{ml.get('max_VmLck_kB')}` | `>= 80%` initial RSS pinned in `mlock` |
+| `oom_score` Drop | `{mm.get('oom_score_drop')}` | `{ml.get('oom_score_drop')}` | Reclaim lowers `mmap` badness (`>= 50`) |
 | Cgroup `pgscan` Delta | `{mm.get('cgroup_pgscan_delta')}` | `{ml.get('cgroup_pgscan_delta')}` | Higher in `mmap` (exposes to `oomd`) |
 
 ## Gate 1 Verdict
 - **Clean-page reclaim & badness shift (`mmap`):** `{'PASS' if reclaim_holds else 'CHECK SIZING / PRESSURE'}`
 - **`mlock` pins weights (`VmLck` verified):** `{'PASS' if mlock_pins else 'FAIL (check LimitMEMLOCK=infinity)'}`
 - **Throughput degradation (`mmap` vs `mlock`):** `{'PASS' if tps_drop else 'INCONCLUSIVE'}`
-- **Implication per manager:** Reclaim lowers `oom_score` (`mmap` protects under kernel/earlyoom) while raising `pgscan` (`mmap` exposes under `systemd-oomd`).
+- **Testable Hypothesis (H1–H5):** Clean-page reclaim lowers `oom_score` in `mmap` while raising cgroup `pgscan`, whereas `mlock` inverts both signals across score-based vs PSI/reclaim-based managers.
 """
 Path(sys.argv[3]).write_text(md, encoding="utf-8")
 print(md)

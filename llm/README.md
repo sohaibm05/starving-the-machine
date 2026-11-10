@@ -6,14 +6,14 @@
 
 | File | Purpose |
 | --- | --- |
-| `setup.sh` | Installs prerequisites (`build-essential`, `cmake`, `earlyoom`, `systemd-oomd`), creates the `llm-svc` service user, builds `llama-cli` and `llama-bench` (CPU-only), downloads the default Q4_K_M GGUF model (`Qwen2.5-1.5B-Instruct-Q4_K_M.gguf`), and records experimental controls to `llm/models/controls.env`. |
-| `run_llm.sh` | Launches `llama-cli` in steady CPU inference mode (`--load-mode mmap` or `mlock`), enforces the mandatory `VmLck` check on `/proc/<PID>/status` in `mlock` mode, and writes live `llm.pid`, `load_mode`, and `tokens_per_sec` to `/run/starving-llm` (or `/tmp/starving-llm`). |
+| `setup.sh` | Installs prerequisites (`build-essential`, `cmake`, `earlyoom`, `systemd-oomd`), creates the `llm-svc` service user, builds `llama-server`, `llama-cli`, and `llama-bench` at a pinned `LLAMA_CPP_COMMIT` (CPU-only), downloads the default Q4_K_M GGUF model (`Qwen2.5-1.5B-Instruct-Q4_K_M.gguf`), and records experimental controls to `llm/models/controls.env`. |
+| `run_llm.sh` | Launches `llama-server` (or `llama-cli -n -1` fallback) in continuous CPU inference mode (`--load-mode mmap` or `mlock`), sets supervisor `/proc/self/comm` to `starving-sup`, enforces the mandatory `VmLck` check on `/proc/<PID>/status` in `mlock` mode, and writes live `llm.pid`, `load_mode`, and `llama.cpp`'s internal `predicted_per_second` timing (`0.00` during stalls) to `/run/starving-llm` (or `/tmp/starving-llm`). |
 | `starving-llm.service` | systemd unit for plain `mmap` mode (`User=llm-svc`, `Slice=system.slice`). |
 | `starving-llm-mlock.service` | systemd unit for `mmap` + `mlock` mode (`User=llm-svc`, `Slice=system.slice`, `LimitMEMLOCK=infinity`). |
-| `measure_tokens.py` | Standalone sampler for Gate 1 premise verification and harness throughput/memory logging (`tokens/sec`, `VmRSS`, `VmLck`, `RssFile`, `RssAnon`, `oom_score`, cgroup v2 `pgscan`/`pgmajfault`, and PSI `memory.pressure`). |
-| `gate1_premise.sh` | Automated **Gate 1 Premise Verification** script (Nov 9 milestone). Compares `mmap` vs. `mlock` under memory pressure (using `attacker/hog_single` or a built-in unprivileged Python pressure fallback) and writes `results/gate1/gate1_verdict.md`. |
+| `measure_tokens.py` | Standalone sampler for Gate 1 premise verification and harness throughput/memory logging (`tokens/sec` including `0.0` stalls while alive, `VmRSS`, `VmLck`, `RssFile`, `RssAnon`, `oom_score`, cgroup v2 `pgscan`/`pgmajfault`, and PSI `memory.pressure`). |
+| `gate1_premise.sh` | Automated **Gate 1 Premise Verification** script (Nov 9 milestone). Compares `mmap` vs. `mlock` across `N` repeats under a fixed `HOG_SIZE_MB` from `controls.env` and writes `results/gate1/gate1_verdict.md`. |
 | `bench_protections.sh` | Automated **Per-Protection Throughput Benchmark** (Nov 17 milestone). Iterates across `none`, `oom_score_adj`, `avoid`, `memory_min`, and `mlock` at rest and under memory pressure, writing `results/protections_latency.csv` and `results/protections_latency.md`. |
-| `analyze_results.py` | **Grid Medians & Hypothesis Verdicts** analyzer (Nov 19 milestone). Aggregates trial CSVs in `results/` (counting `no_kill` in the denominator), computes 95% Wilson CIs, and evaluates **H1–H5** and their falsifiers into Markdown/JSON/CSV. |
+| `analyze_results.py` | **Grid Medians & Hypothesis Verdicts** analyzer (Nov 19 milestone). Aggregates trial CSVs in `results/` (counting `no_kill` and `other_kills` in the denominator), computes 95% Wilson CIs, and evaluates **H1–H5** and their falsifiers into Markdown/JSON/CSV. |
 | `test_owner_b.py` | Automated stdlib `unittest` suite testing `measure_tokens.py`, `monitor.py` (all 4 anomaly rules), and `analyze_results.py` against temporary mock `/proc` and cgroup v2 files. |
 
 ---
@@ -74,12 +74,14 @@ Use systemd drop-ins in `/etc/systemd/system/starving-llm.service.d/override.con
 # Protection 1: Kernel OOM killer + earlyoom badness adjustment
 OOMScoreAdjust=-500
 
-# Protection 2: systemd-oomd preference (verify systemd version ownership rule!)
+# Protection 2: systemd-oomd preference (pair with earlyoom --avoid '(^|/)(llama-server|llama-cli|starving-mon)$')
 ManagedOOMPreference=avoid
 
-# Protection 3: cgroup v2 reclaim protection
-MemoryMin=1500M
+# Protection 3: cgroup v2 reclaim protection (MEMORY_MIN_MB from llm/models/controls.env)
+MemoryMin=1400M
 ```
+
+> **Note on `systemd-oomd` cells:** Track A's harness sets `ManagedOOMMemoryPressure=kill` on the monitored slice/unit when running `oomd` trials. For `earlyoom`'s `avoid` arm, pass `--avoid '(^|/)(llama-server|llama-cli|starving-mon)$'` so `earlyoom` matches the distinct `/proc/<PID>/comm` names of the LLM (`llama-server`/`llama-cli`) and monitor (`starving-mon`).
 
 Reload and restart after changing drop-ins:
 

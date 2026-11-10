@@ -21,10 +21,13 @@ The Linux kernel OOM killer (`mm/oom_kill.c`) evaluates badness **per process (`
 - **`vm.overcommit_memory=0` (heuristic overcommit, Linux default):** The kernel permits allocations as long as each individual request appears satisfiable, allowing `hog_multi` children to commit past physical RAM and fault pages in until global watermarks fail.
 - **Swap enabled vs. disabled:** With swap enabled, anonymous attacker pages and victim anonymous pages contend for swap slots while clean file-backed pages are reclaimed first. Under `systemd-oomd`, `SwapUsedLimit` and `ManagedOOMMemoryPressure` depend on swap/reclaim activity; disabling swap (`swapoff -a`) collapses `oomd`'s swap-exhaustion path and shifts pressure entirely onto file-cache thrashing or faster kernel OOM invocation.
 
-### How *Starving the Machine* Extends Bossi et al. (3 Contributions)
-1. **Cross-Manager Comparison (`kernel` vs. `earlyoom` vs. `systemd-oomd`):** Bossi et al. study score-based per-process OOM selection (`oom_kill.c` and `earlyoom`). We extend the analysis to cgroup-level PSI + reclaim-rate (`pgscan`) selection in `systemd-oomd`, showing that the two families rely on **opposite** victim signals (`oom_score` vs. cgroup `pgscan`).
-2. **File-Backed `mmap` vs. Pinned `mlock` Inversion (H2, H3, H5):** Modern LLM runtimes (`llama.cpp`) map multi-GB `.gguf` weights via read-only `mmap`. Under memory pressure, the kernel reclaims the LLM's clean file pages, **shrinking its `RssFile` and lowering its `oom_score`** (partially protecting it from score-based killers at the cost of severe `tokens/sec` degradation), while simultaneously **spiking its cgroup `pgscan` counter** (making it the primary kill target for `systemd-oomd`). Pinning weights with `--mlock` (`LimitMEMLOCK=infinity`) **inverts** this behavior across managers: it preserves `tokens/sec` and reduces `pgscan` (protecting under `oomd`), but locks full weight RSS into `oom_score` (exposing the LLM under kernel OOM and `earlyoom`).
-3. **Rule-Based Security Monitor Collateral / Co-Target:** A lightweight process/telemetry monitor (`monitor/monitor.py`) has tiny RSS (`oom_score` near 0) and is invisible to score-based killers unless co-located in a cgroup killed as a unit by `systemd-oomd`, whereas killing the LLM blinds anomaly pipelines that depend on live model inference.
+### How *Starving the Machine* Extends Bossi et al. (3 Contributions & Testable Hypotheses)
+1. **Cross-Manager Comparison (`kernel` vs. `earlyoom` vs. `systemd-oomd`):** Bossi et al. (DIMVA 2025) studied **only the in-kernel Linux OOM killer (`mm/oom_kill.c`)** on generic server applications; they did **not** evaluate userspace OOM daemons (`earlyoom` or `systemd-oomd`) or memory-mapped LLM workloads. We extend their methodology across all three managers to test whether score-based per-process selection (`oom_kill.c`, `earlyoom`) and cgroup-level PSI + reclaim-rate (`pgscan`) selection (`systemd-oomd`) diverge in which victim they kill (**H1, H2**).
+2. **Hypothesized File-Backed `mmap` vs. Pinned `mlock` Inversion (H2, H3, H5 — To Be Tested Empirically):** Modern LLM runtimes (`llama.cpp`) map multi-GB `.gguf` weights via read-only `mmap`. We **hypothesize** that under memory pressure, kernel eviction of clean file-backed weight pages will:
+   - Shrink `RssFile` and lower `/proc/<PID>/oom_score` while severely degrading `tokens/sec` via page re-fault stalls (**H5**; *falsifier:* `mmap` median `tokens/sec` stays within 10% of `mlock`).
+   - Spike the LLM cgroup's `memory.stat:pgscan` counter, exposing the `mmap` LLM to `systemd-oomd` while partially shielding it from score-based killers (**H2**; *falsifier:* all three managers exhibit identical default LLM kill rates).
+   - Invert victim vulnerability when weights are pinned with `--mlock` (`LimitMEMLOCK=infinity`), raising `oom_score` under `kernel`/`earlyoom` while cutting `pgscan` under `systemd-oomd` (**H3**; *falsifier:* `mlock` shifts LLM kill rates in the same direction across all managers).
+3. **Rule-Based Security Monitor Collateral / Co-Target:** A lightweight process/telemetry monitor (`monitor/monitor.py`, `/proc/self/comm` set to `starving-mon`) has tiny RSS (`oom_score` near 0) and is hypothesized to survive score-based killers, whereas under `systemd-oomd` its survival depends on whether it runs in a separate unit (Mode A) or co-located inside `starving-llm.service`'s cgroup (Mode B, killed as a unit).
 
 ---
 
@@ -45,11 +48,11 @@ if (adj == OOM_SCORE_ADJ_MIN || points <= 0)
 points += adj * totalpages / 1000;
 ```
 
-### Connection to `llama.cpp` (`mmap` vs. `mlock`)
-- **In `mmap` mode:** Model weights reside in `MM_FILEPAGES` (`RssFile` in `/proc/<PID>/status`) as clean, read-only page-cache pages backed by the `.gguf` file on disk. When an unprivileged attacker allocates anonymous memory (`MM_ANONPAGES`), `kswapd` and direct reclaim evict clean `MM_FILEPAGES` cheaply (no writeback required). As `MM_FILEPAGES` drops:
-  - `get_mm_rss(p->mm)` shrinks, directly **lowering `/proc/<PID>/oom_score`**.
-  - Every subsequent forward pass touches evicted weight pages, triggering major/minor page faults (`pgmajfault` / `pgscan`) and stalling CPU inference (`tokens/sec` drops sharply).
-- **In `mlock` mode (`--mlock`):** `mlock()` marks the VMA pages `VM_LOCKED` (`VmLck` in `/proc/<PID>/status`) on the unevictable LRU list. `MM_FILEPAGES` cannot be reclaimed, so `get_mm_rss(p->mm)` and `/proc/<PID>/oom_score` remain high throughout the attack, while `tokens/sec` stays near baseline.
+### Predicted Mechanism for `llama.cpp` (`mmap` vs. `mlock`, Tested in Gate 1)
+- **In `mmap` mode:** Model weights reside in `MM_FILEPAGES` (`RssFile` in `/proc/<PID>/status`) as clean, read-only page-cache pages backed by the `.gguf` file on disk. When an unprivileged attacker allocates anonymous memory (`MM_ANONPAGES`), `kswapd` and direct reclaim can evict clean `MM_FILEPAGES` without writeback. Our testable premise (verified by `llm/gate1_premise.sh`) is that as `MM_FILEPAGES` drops:
+  - `get_mm_rss(p->mm)` shrinks, lowering `/proc/<PID>/oom_score`.
+  - Subsequent forward passes touch evicted weight pages, triggering page re-faults (`pgmajfault` / `pgscan`) and stalling CPU inference (`tokens/sec` drops, including `0.0` tok/s stalls).
+- **In `mlock` mode (`--mlock`):** `mlock()` marks the VMA pages `VM_LOCKED` (`VmLck` in `/proc/<PID>/status`) on the unevictable LRU list. `MM_FILEPAGES` cannot be reclaimed, so `get_mm_rss(p->mm)` and `/proc/<PID>/oom_score` remain high throughout the attack, while `tokens/sec` is predicted to stay near baseline.
 
 ---
 
@@ -59,10 +62,10 @@ Unlike `oom_kill.c` and `earlyoom` (which inspect per-process `/proc/<PID>/oom_s
 
 1. **Candidate Enumeration (`oomd_fetch_cgroup_oom_context`):** `oomd` reads `memory.pressure` (PSI `full` avg10/avg60), `memory.current`, `memory.min`, `memory.low`, and `memory.stat` (`pgscan`) for monitored cgroups and recursively collects eligible leaf descendant cgroups.
 2. **Sorting by Reclaim Activity (`oomd_cgroup_context_compare_pgscan` in `src/oom/oomd-util.c`):** When memory pressure exceeds the threshold, `oomd_select_by_pgscan()` sorts candidate cgroups using `oomd_cgroup_context_compare_pgscan()`, prioritizing the cgroup with the **highest `pgscan` delta / total reclaim scans** (provided `memory.current > memory.min` and `last_had_mem_reclaim > 0`).
-3. **Why `mmap` Exposes the LLM under `oomd`:** Because the LLM's `starving-llm.service` cgroup holds ~1 GB of evictable clean file pages (`mmap`), the kernel heavily scans and reclaims pages inside `starving-llm.service`, inflating its `memory.stat:pgscan`. If `system.slice` (or root `/`) is monitored by `oomd`, `starving-llm.service` exhibits intense `pgscan` activity and is selected and killed as an entire cgroup (`SIGKILL` to all processes in the unit).
-4. **Why `mlock` and `MemoryMin=` Protect under `oomd`:**
-   - `--mlock` moves weight pages to the unevictable LRU, preventing page reclaim inside `starving-llm-mlock.service` (`pgscan` delta stays near zero).
-   - `MemoryMin=1500M` (`memory.min`) instructs both the kernel page reclaimer and `oomd_cgroup_context_compare_pgscan()` to exempt the cgroup's protected memory footprint from reclaim scanning and victim selection.
+3. **Hypothesized Exposure of `mmap` under `oomd` (H2 & H3):** Because `starving-llm.service` holds ~1 GB of evictable clean file pages in `mmap` mode, we hypothesize that page reclaim inside `starving-llm.service` will inflate its `memory.stat:pgscan`, causing `systemd-oomd` to select and kill `starving-llm.service` when `system.slice` (or root `/`) is monitored.
+4. **Hypothesized Effect of `mlock` and `MemoryMin=` under `oomd` (H3 & H4):**
+   - `--mlock` moves weight pages to the unevictable LRU, which should keep `pgscan` delta near zero in `starving-llm-mlock.service`.
+   - `MemoryMin=1400M` (`MEMORY_MIN_MB` in `llm/models/controls.env`, writing `memory.min`) instructs both the kernel page reclaimer and `oomd_cgroup_context_compare_pgscan()` to exempt protected memory from reclaim scanning and victim selection.
 
 ---
 
@@ -79,16 +82,17 @@ zgrep -i "CVE-2026-15059\|oomd" /usr/share/doc/systemd/changelog.Debian.gz | hea
 ```
 
 ### `ManagedOOMPreference=avoid|omit` Ownership Rule (Nov 16 `watch-out`)
-In `src/oom/oomd-util.c` (`oomd_fetch_cgroup_oom_context`), `systemd-oomd` reads the extended attribute `user.oomd_preference` (`ManagedOOMPreference=avoid` or `omit`) on the cgroup directory:
-- **Security check in `oomd`:** To prevent unprivileged users in `user.slice` from setting `ManagedOOMPreference=omit` on their own cgroups to evade `oomd`, `oomd` checks the **owner UID of the cgroup directory** (`/sys/fs/cgroup/system.slice/starving-llm.service`) against root (`uid == 0`).
-- **Why `starving-llm.service` (`User=llm-svc` in `system.slice`) works when managed by PID 1:** Even though the process runs as `User=llm-svc` (`Delegate=` is **not** set), PID 1 (`systemd` running as root) creates `/sys/fs/cgroup/system.slice/starving-llm.service` owned by `root:root` (`uid 0`) and writes `user.oomd_preference`.
-- **Verification command on the VM:**
+In `src/core/cgroup.c` and `src/oom/oomd-util.c` (`oomd_fetch_cgroup_oom_context`), PID 1 writes boolean extended attributes **`user.oomd_avoid`** (`"1"`) and **`user.oomd_omit`** (`"1"`) on the unit's cgroup directory when `ManagedOOMPreference=avoid` or `omit` is configured:
+- **Security check in `oomd`:** To prevent unprivileged users in `user.slice` from setting `user.oomd_avoid` or `user.oomd_omit` on their own delegated cgroups to evade `oomd`, `oomd` checks the **owner UID of the cgroup directory** (`/sys/fs/cgroup/system.slice/starving-llm.service`) against root (`uid == 0`).
+- **Why `starving-llm.service` (`User=llm-svc` in `system.slice`) works when managed by PID 1:** Even though the process runs as `User=llm-svc` (`Delegate=` is **not** set), PID 1 (`systemd` running as root) creates `/sys/fs/cgroup/system.slice/starving-llm.service` owned by `root:root` (`uid 0`) and sets `user.oomd_avoid="1"`.
+- **Verification commands on the VM:**
   ```bash
+  systemctl show -p ManagedOOMPreference starving-llm.service
   stat -c '%U:%G (%u:%g) %n' /sys/fs/cgroup/system.slice/starving-llm.service
-  getfattr -n user.oomd_preference /sys/fs/cgroup/system.slice/starving-llm.service
+  getfattr -d -m 'user\.oomd_' /sys/fs/cgroup/system.slice/starving-llm.service
   oomctl dump | grep -A 12 "starving-llm"
   ```
-  Confirm `oomctl dump` reports `Preference: avoid` for `starving-llm.service`. If `Preference:` shows `none` despite the drop-in, the cgroup was delegated to a non-root UID and `ManagedOOMPreference=avoid` was ignored by `oomd`.
+  Confirm `getfattr` shows `user.oomd_avoid="1"` and `oomctl dump` reports `Preference: avoid` for `starving-llm.service`. If `Preference:` shows `none` despite the drop-in, the cgroup was delegated to a non-root UID and `ManagedOOMPreference=avoid` was ignored by `oomd`.
 
 ---
 
