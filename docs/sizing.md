@@ -13,7 +13,7 @@ These are **starting estimates**. Once the VM is up, measure the LLM's steady
 | --- | --- | --- |
 | RAM | 4096 MB, fixed (dynamic memory / ballooning off) | Pressure is cheap to reach; host keeps ~12 GB |
 | vCPUs | 4; LLM uses `THREADS=2` | Spare cores for hog, monitor, daemons, so slowdown comes from memory, not CPU contention |
-| OS | Ubuntu Server 24.04, no desktop | A desktop adds large processes (e.g. `gnome-shell`) that can become accidental OOM victims |
+| OS | Ubuntu Server 26.04 LTS, no desktop | A desktop adds large processes (e.g. `gnome-shell`) that can become accidental OOM victims |
 | Disk | Fixed-size (preallocated), internal SSD | A growing disk adds latency noise exactly when evicted weights are re-faulted |
 | Swap | 2 GB swapfile (swap-on arm); `swapoff -a` (swap-off arm) | systemd-oomd usually needs swap |
 | Overcommit | Default: `vm.overcommit_memory=0`, `vm.overcommit_ratio=50` | Control: keep fixed, record it |
@@ -47,6 +47,27 @@ than the hog, that is steering, not the OOM killer working as designed (#22).
   adding tokens/sec jitter. Rely on repeats and medians; record the CPU model.
 - Watch for thermal throttling on long grid batches (lid open / cooling pad); it
   shows up as fake slowdown.
+
+## Known setup issues (Ubuntu 26.04 on VirtualBox)
+
+- **Crash-dump reservation:** Ubuntu reserves memory for kdump by default
+  (`crashkernel=...,4G-32G:512M` on a 4 GB VM), leaving only ~3.4 GB usable.
+  Disable it: `sudo apt purge -y kdump-tools && sudo update-grub && sudo reboot`,
+  then confirm `cat /sys/kernel/kexec_crash_size` prints `0`.
+- **Display freezes:** the default VMSVGA graphics controller triggers `vmwgfx`
+  errors on kernel 7.0 and can freeze the VM console. Set
+  Settings → Display → Graphics Controller → **VBoxVGA**, and work over SSH
+  (`ssh -p 2222 <user>@localhost`, NAT port-forward host 2222 → guest 22).
+
+## Recorded so far
+
+| Control | Value |
+| --- | --- |
+| OS | Ubuntu 26.04.1 LTS |
+| Kernel | 7.0.0-43-generic |
+| systemd | 259.9-0ubuntu0.1 (CVE-2026-15059 patch present in changelog) |
+| Hypervisor | VirtualBox, NAT networking |
+| VM | 4096 MB, 4 vCPUs, 30 GB preallocated disk, no LVM |
 
 ## Record in the controls table
 
