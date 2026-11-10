@@ -76,7 +76,6 @@ if [[ "${REPO_ROOT}" != "/opt/starving-the-machine" ]]; then
     $SUDO ln -sfn "${REPO_ROOT}" /opt/starving-the-machine 2>/dev/null || true
 fi
 $SUDO chmod a+rx "${REPO_ROOT}" "$(dirname "${REPO_ROOT}")" 2>/dev/null || true
-chmod a+rx "${SCRIPT_DIR}"/*.sh "${SCRIPT_DIR}"/*.py "${REPO_ROOT}/monitor"/*.py 2>/dev/null || true
 chmod -R a+rX "${SCRIPT_DIR}" "${REPO_ROOT}/monitor" 2>/dev/null || true
 
 # 5. Record and print experimental controls
