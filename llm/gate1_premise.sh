@@ -169,8 +169,13 @@ runs = [json.loads((out_dir / f"summary_{mode}_r{i}.json").read_text(encoding="u
         for i in range(1, n + 1) if (out_dir / f"summary_{mode}_r{i}.json").exists()]
 if runs:
     agg = {"load_mode": mode, "repeats": len(runs), "survived": all(r.get("survived") for r in runs)}
+    # Per-run identifiers/counters are not meaningful to median; carry them as lists.
+    passthrough = ("pid", "samples")
+    for k in passthrough:
+        if k in runs[0]:
+            agg[f"{k}_per_run"] = [r.get(k) for r in runs]
     for k, v in runs[0].items():
-        if k not in agg and isinstance(v, (int, float)) and not isinstance(v, bool):
+        if k not in agg and k not in passthrough and isinstance(v, (int, float)) and not isinstance(v, bool):
             med = statistics.median(r[k] for r in runs)
             agg[k] = round(med, 2) if isinstance(v, float) else int(round(med))
     (out_dir / f"summary_{mode}.json").write_text(json.dumps(agg, indent=2) + "\n", encoding="utf-8")
