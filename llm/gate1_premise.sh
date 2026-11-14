@@ -52,6 +52,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 mkdir -p "${OUT_DIR}"
+# Header for the per-trial hog outcome log (written fresh each invocation).
+echo "utc,mode,repeat,hog_pid,outcome,rc" > "${OUT_DIR}/hog_outcomes.csv"
 
 run_pressure() {
     local mb="$1" dur="$2"
@@ -105,7 +107,12 @@ start_llm_mode() {
         fi
     else
         [[ "${mode}" == "mlock" ]] && { ulimit -l unlimited 2>/dev/null || true; }
-        "${SCRIPT_DIR}/run_llm.sh" --load-mode "${mode}" ${STATE_DIR:+--state-dir "${STATE_DIR}"} >/dev/null 2>&1 &
+        # Always pass an explicit --state-dir: run_llm.sh refuses to run as root
+        # without one. Log its output (not /dev/null) so a startup failure is
+        # visible instead of producing a silent empty run.
+        local fb_state="${STATE_DIR:-/run/starving-llm}"
+        "${SCRIPT_DIR}/run_llm.sh" --load-mode "${mode}" --state-dir "${fb_state}" \
+            > "${OUT_DIR}/run_llm_${mode}.log" 2>&1 &
         BG_LLM_PID=$!
     fi
     local sdir="${STATE_DIR:-/run/starving-llm}"
@@ -140,21 +147,25 @@ for mode in ${MODES}; do
         run_pressure "${HOG_MB}" "${DURATION}"
         python3 "${SCRIPT_DIR}/measure_tokens.py" "${S_ARGS[@]}" --duration "${DURATION}" --interval "${INTERVAL}" \
             --format csv -o "${OUT_DIR}/timeseries_${mode}_r${i}.csv" --summary-out "${OUT_DIR}/summary_${mode}_r${i}.json" || true
-        # Record the hog's outcome. A kill by the kernel OOM killer is itself a
-        # result: under mlock the pinned weights cannot be reclaimed, so sustained
-        # pressure tends to end in an OOM kill (of the hog here) rather than the
-        # graceful page reclaim seen under mmap.
-        HOG_OUTCOME="survived_to_timeout"
-        if [[ -n "${HOG_PID}" ]] && ! kill -0 "${HOG_PID}" 2>/dev/null; then
-            HOG_OUTCOME="died_during_pressure"
-            if dmesg 2>/dev/null | grep -qE "Killed process ${HOG_PID} "; then
-                HOG_OUTCOME="oom_killed"
-            fi
-        fi
-        echo "[gate1_premise.sh] hog(${HOG_PID:-?}) outcome: ${HOG_OUTCOME}"
-        echo "${mode},r${i},hog_pid=${HOG_PID:-},outcome=${HOG_OUTCOME}" >> "${OUT_DIR}/hog_outcomes.csv"
-        [[ -n "${HOG_PID}" ]] && kill "${HOG_PID}" 2>/dev/null || true
-        wait "${HOG_PID}" 2>/dev/null || true
+        # Record the hog's outcome from its exit status. A kill by the kernel OOM
+        # killer is itself a result: under mlock the pinned weights cannot be
+        # reclaimed, so sustained pressure tends to end in an OOM kill (of the hog
+        # here) rather than the graceful page reclaim seen under mmap. We read the
+        # exit code rather than grepping dmesg for the PID, because once the hog is
+        # launched via the attacker user (sudo/runuser wrapper) the launched PID is
+        # the wrapper's, not the child's. The hog runs for DURATION then exits 0;
+        # rc 137 = 128 + SIGKILL(9) => OOM-killed under memory pressure.
+        # NOTE: capture rc via `|| HOG_RC=$?` so that under `set -e` a non-zero
+        # wait status (e.g. 137 when the hog was OOM-killed) does NOT abort the run.
+        HOG_RC=0
+        if [[ -n "${HOG_PID}" ]]; then wait "${HOG_PID}" || HOG_RC=$?; fi
+        case "${HOG_RC}" in
+            0)   HOG_OUTCOME="survived_to_timeout" ;;
+            137) HOG_OUTCOME="oom_killed" ;;
+            *)   HOG_OUTCOME="died_rc_${HOG_RC}" ;;
+        esac
+        echo "[gate1_premise.sh] hog(${HOG_PID:-?}) outcome: ${HOG_OUTCOME} (rc=${HOG_RC})"
+        printf '%s,%s,r%s,%s,%s,%s\n' "$(date -u +%FT%TZ)" "${mode}" "${i}" "${HOG_PID:-}" "${HOG_OUTCOME}" "${HOG_RC}" >> "${OUT_DIR}/hog_outcomes.csv"
         HOG_PID=""
         cp -f "${OUT_DIR}/timeseries_${mode}_r${i}.csv" "${OUT_DIR}/timeseries_${mode}.csv" 2>/dev/null || true
     done

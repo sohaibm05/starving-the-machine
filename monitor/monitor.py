@@ -90,6 +90,16 @@ def main() -> int:
         Path("/run/starving-llm") if Path("/run/starving-llm").exists() else Path("/tmp/starving-llm")
     )
     state_dir.mkdir(parents=True, exist_ok=True)
+    # Remove any stale status from a previous trial. The runtime dir is preserved
+    # across LLM restarts (RuntimeDirectoryPreserve=yes), so without this a reader
+    # could mistake the last trial's status for the current one. (Readers should
+    # also check timestamp_unix against the trial start.)
+    try:
+        (state_dir / "monitor_status.json").unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        pass
     atomic_write(state_dir / "monitor.pid", f"{os.getpid()}\n")
 
     own_cgroup = next((l.split("::", 1)[1] for l in read_text(PROC_ROOT / "self/cgroup").splitlines() if l.startswith("0::")), "unknown")

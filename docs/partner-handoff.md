@@ -188,14 +188,20 @@ Your critical path unblocks the H1 kill tests. Priority order:
 ---
 
 ## 5. Hypotheses status
-- **H5** (reclaim lowers tokens/sec): ✅ confirmed (0.54 tok/s under pressure vs
-  the ~16.5 tok/s mlock baseline).
+- **H5** (reclaim lowers tokens/sec): ✅ confirmed — 0.54 tok/s under pressure vs
+  ~12.2 tok/s (mmap's own baseline, ~22×) / ~16.5 (mlock baseline, ~30×). Caveat:
+  baselines are single 5 s samples (grid should sample every repeat).
 - **H3** (mlock inverts signals): **mechanism consistent, not confirmed.** Gate 1
   measured the signals (oom_score, pgscan), which point the right way; H3's
   falsifier is about kill rates per manager, which needs the grid.
-- **H1** (a hog makes a manager kill the LLM): **next (Gate 2)** — needs your hogs
-  + the managers armed. (Gate 1 saw the kernel kill the *hog* under mlock, with no
-  manager armed and the attacker unprotected — not H1 yet.)
+- **H1** (a hog makes a manager kill the LLM): **next (Gate 2)**. In Gate 1 the
+  **kernel killer** (always on — it *is* one of the three configs) fired and killed
+  the *hog* under mlock, not the LLM. To steer the kill onto the LLM you can't just
+  protect the attacker — an unprivileged process can't lower its own
+  `oom_score_adj` (needs `CAP_SYS_RESOURCE`). The steering comes from `hog_many`
+  (P0 #3): many small processes, each a poor OOM target. `systemd-oomd` was running
+  during Gate 1 but idle; stop it when testing the kernel-only cell (one daemon per
+  run).
 - **H2, H4:** need the full grid.
 
 ---

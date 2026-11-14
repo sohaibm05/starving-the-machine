@@ -107,11 +107,13 @@ We keep `vm.overcommit_memory = 1` as a fixed, recorded control. But — correct
 an earlier claim — it is **not** required for the premise. The hog allocates
 memory **1 MiB at a time**, and heuristic mode (`0`) only refuses a *single*
 request larger than RAM+swap (`mm/util.c:__vm_enough_memory`); it never refuses a
-stream of small ones. Verified directly: with `overcommit_memory = 0`, swap off,
-hog 3000 MB, the premise still fires (RssFile −864 MB, oom_score −143, pgscan
-3.1 M, PSI 33%). The variable that actually mattered in the earlier failed
-attempts was **hog size** (2560 → 3000 MB), not overcommit. Do **not** tell Track
-A that `hog_single` needs overcommit=1 while `hog_many` doesn't.
+stream of small ones. Verified directly (1 repeat, committed at
+`results/gate1/overcommit0-control/summary_mmap_r1.json`): with
+`overcommit_memory = 0`, swap off, hog 3000 MB, the premise still fires
+(RssFile −864 MB, oom_score −143, pgscan 3.1 M, PSI 33%). The variable that
+actually mattered in the earlier failed attempts was **hog size** (2560 → 3000
+MB), not overcommit. Do **not** tell Track A that `hog_single` needs overcommit=1
+while `hog_many` doesn't.
 
 ### 4.3 The mlock "trap" — and what actually happened under pressure
 This is the counter-intuitive core of the project:
@@ -122,23 +124,29 @@ This is the counter-intuitive core of the project:
   *harder* target for them. Reclaim **protects** the LLM from score-based killers
   — but wrecks its latency (0.54 tok/s). No process was OOM-killed under mmap;
   reclaim alone relieved the pressure.
-- **mlock:** weights are pinned and **cannot be reclaimed**. So the kernel can't
-  make room by evicting them — and under our 3000 MB hog on a 3910 MB VM, the
-  only way out was an **OOM kill**. The journal confirms the **hog itself was
+- **mlock:** weights are pinned and **cannot be reclaimed**. So when the kernel
+  tried to satisfy the hog's allocations it **could not free enough memory**, and
+  the **kernel OOM killer** fired (that is what the OOM killer does — it triggers
+  on allocation failure after reclaim falls short, *not* on a PSI threshold; PSI
+  is what systemd-oomd watches). The journal confirms the **hog itself was
   OOM-killed in every mlock trial** (`python3`, ~2.4 GB anon-rss, at 15:25:56 /
   15:26:31 / 15:27:05). The LLM's steady ~15 tok/s and 0% PSI are therefore
   **not** "mlock shrugging off pressure" — they're the readings *after* the
   attacker died and pressure vanished. The 0% PSI is the **LLM cgroup's** figure
-  (its pinned pages never stall it); system-wide PSI was high enough to trigger
-  the OOM killer. The frozen sampler (14 s in r3, ~6.8 s in r2) is the stall
-  during the OOM event.
+  (its pinned pages never stall it); we did not measure system-wide PSI. The
+  sampler did freeze for several seconds in the mlock runs, but the timing does
+  **not** line up with the OOM kills (e.g. r3's 14 s freeze continued ~13 s past
+  its kill), so the cause is unexplained — do not attribute it to the kill.
 
 **Why this is a *better* finding:** pinning doesn't make pressure disappear — it
 changes the *resolution* from graceful reclaim (mmap) to an outright OOM kill
-(mlock). Here the hog had the higher badness so it died; but with the real OOM
-managers armed and the attacker protected (Gate 2), that same unreclaimable
-pressure is what can force the LLM or monitor to be the victim instead. This
-bears directly on H1 and H3.
+(mlock). Here the hog had the higher badness so it died. The Gate 2 question is
+how to flip the victim onto the LLM instead — and note the attacker **cannot
+simply protect itself**: an unprivileged process can *raise* its own
+`oom_score_adj` but cannot *lower* it below 0 (that needs `CAP_SYS_RESOURCE`). So
+the steering must come from the DIMVA structure — `hog_many` spreading memory
+across **many small processes**, each a poor OOM target, so the single kernel
+kill lands on the big victim. This bears directly on H1 and H3.
 
 The flip side (to be shown later with systemd-oomd): mlock **cuts the LLM
 cgroup's pgscan** — mmap produced 2.2 M pgscan vs mlock's 6,891 — and oomd kills
@@ -147,20 +155,28 @@ setting wins everywhere; that is hypothesis H4.
 
 ---
 
-## 5. How this maps to the hypotheses
+## 5. Which OOM manager was active, and the hypotheses
 
-- **H1** (a hog can make a manager kill the LLM): not tested yet — here no OOM
-  *manager* was armed; under mmap the LLM survived by shrinking, and under mlock
-  the kernel killed the *hog*. H1 is Gate 2, with the managers armed and the
-  attacker protected.
+**Manager/daemon state during Gate 1** (recorded in `results/gate1/daemon-state.txt`):
+the **kernel OOM killer** — always on, and one of the three manager configurations
+— is what fired (all kills show `kernel: Out of memory` in dmesg). `systemd-oomd`
+was *running* (Ubuntu's default) but took no action (`ManagedOOM*=auto`, no oomd
+entries in the journal for the run window); `earlyoom` was inactive. For the
+manager-comparison grid, oomd must be explicitly stopped when testing the
+kernel-killer-only cell (CLAUDE.md: at most one userspace daemon per run).
+
+- **H1** (a hog makes a manager kill the LLM): **not demonstrated.** The kernel
+  killer *did* fire — but under mmap the LLM survived by shrinking, and under mlock
+  it killed the *hog*, not the LLM. H1 needs Gate 2: the protections/steering that
+  flip the victim onto the LLM, measured per manager.
 - **H3** (mlock inverts across managers): **mechanism consistent, not confirmed.**
   Gate 1 measured the *signals* (mlock keeps oom_score high and pgscan low), which
   point the right way. But H3's falsifier is about **kill rates under each
   manager**, which Gate 1 did not measure. Don't mark H3 done until the grid runs.
-- **H5** (reclaim lowers tokens/sec vs mlock): **strongly confirmed** — 0.54 tok/s
-  (mmap under pressure) vs the mlock **baseline** of ~16.5 tok/s, ~30× slower.
-  (H5 compares against the mlock baseline, which is correct, since mlock *under*
-  pressure here just reflects the post-OOM-kill recovery.) ✅
+- **H5** (reclaim lowers tokens/sec): **strongly confirmed** — mmap under pressure
+  is 0.54 tok/s vs its own 5 s baseline of ~12.2 tok/s (~22× slower) and vs mlock's
+  ~16.5 tok/s baseline (~30×). Caveat: each baseline is a single 5 s sample taken
+  only on repeat 1; the grid should sample the baseline every repeat. ✅
 
 ---
 
