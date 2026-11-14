@@ -52,6 +52,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 mkdir -p "${OUT_DIR}"
+# Header for the per-trial hog outcome log (written fresh each invocation).
+echo "utc,mode,repeat,hog_pid,outcome,rc" > "${OUT_DIR}/hog_outcomes.csv"
 
 run_pressure() {
     local mb="$1" dur="$2"
@@ -105,7 +107,18 @@ start_llm_mode() {
         fi
     else
         [[ "${mode}" == "mlock" ]] && { ulimit -l unlimited 2>/dev/null || true; }
-        "${SCRIPT_DIR}/run_llm.sh" --load-mode "${mode}" ${STATE_DIR:+--state-dir "${STATE_DIR}"} >/dev/null 2>&1 &
+        # Pass --state-dir only when we must (root: run_llm.sh refuses without one)
+        # or when the caller set STATE_DIR. A non-root fallback is left to choose
+        # its own default (/run if writable, else /tmp) -- forcing /run would break
+        # for a normal user who can't create or write it. Log output so a startup
+        # failure is visible instead of a silent empty run.
+        local run_args=(--load-mode "${mode}")
+        if [[ -n "${STATE_DIR}" ]]; then
+            run_args+=(--state-dir "${STATE_DIR}")
+        elif [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+            run_args+=(--state-dir /run/starving-llm)
+        fi
+        "${SCRIPT_DIR}/run_llm.sh" "${run_args[@]}" > "${OUT_DIR}/run_llm_${mode}.log" 2>&1 &
         BG_LLM_PID=$!
     fi
     local sdir="${STATE_DIR:-/run/starving-llm}"
@@ -140,8 +153,40 @@ for mode in ${MODES}; do
         run_pressure "${HOG_MB}" "${DURATION}"
         python3 "${SCRIPT_DIR}/measure_tokens.py" "${S_ARGS[@]}" --duration "${DURATION}" --interval "${INTERVAL}" \
             --format csv -o "${OUT_DIR}/timeseries_${mode}_r${i}.csv" --summary-out "${OUT_DIR}/summary_${mode}_r${i}.json" || true
-        [[ -n "${HOG_PID}" ]] && kill "${HOG_PID}" 2>/dev/null || true
-        wait "${HOG_PID}" 2>/dev/null || true
+        # Record the hog's outcome from its exit status. A kill by the kernel OOM
+        # killer is itself a result: under mlock the pinned weights cannot be
+        # reclaimed, so sustained pressure tends to end in an OOM kill (of the hog
+        # here) rather than the graceful page reclaim seen under mmap. We read the
+        # exit code rather than grepping dmesg for the PID, because once the hog is
+        # launched via the attacker user (sudo/runuser wrapper) the launched PID is
+        # the wrapper's, not the child's. The hog runs for DURATION then exits 0;
+        # rc 137 = 128 + SIGKILL(9) => OOM-killed under memory pressure.
+        # Wait for the hog, but bound it: the built-in hog self-terminates after
+        # DURATION; a future hog that doesn't must not hang the run. Capture rc via
+        # `|| HOG_RC=$?` so a non-zero wait (137 when OOM-killed) doesn't abort under
+        # `set -e`. rc 137 = 128 + SIGKILL(9) => OOM-killed; the watchdog path is
+        # labelled separately so a hung hog isn't mislabelled as an OOM kill.
+        HOG_RC=0; HOG_OUTCOME=""
+        if [[ -n "${HOG_PID}" ]]; then
+            hog_deadline=$((SECONDS + DURATION + 15))
+            while kill -0 "${HOG_PID}" 2>/dev/null && (( SECONDS < hog_deadline )); do sleep 1; done
+            if kill -0 "${HOG_PID}" 2>/dev/null; then
+                kill -9 "${HOG_PID}" 2>/dev/null || true
+                wait "${HOG_PID}" 2>/dev/null || true
+                HOG_OUTCOME="killed_by_watchdog_timeout"
+            else
+                wait "${HOG_PID}" || HOG_RC=$?
+            fi
+        fi
+        if [[ -z "${HOG_OUTCOME}" ]]; then
+            case "${HOG_RC}" in
+                0)   HOG_OUTCOME="survived_to_timeout" ;;
+                137) HOG_OUTCOME="oom_killed" ;;
+                *)   HOG_OUTCOME="died_rc_${HOG_RC}" ;;
+            esac
+        fi
+        echo "[gate1_premise.sh] hog(${HOG_PID:-?}) outcome: ${HOG_OUTCOME} (rc=${HOG_RC})"
+        printf '%s,%s,r%s,%s,%s,%s\n' "$(date -u +%FT%TZ)" "${mode}" "${i}" "${HOG_PID:-}" "${HOG_OUTCOME}" "${HOG_RC}" >> "${OUT_DIR}/hog_outcomes.csv"
         HOG_PID=""
         cp -f "${OUT_DIR}/timeseries_${mode}_r${i}.csv" "${OUT_DIR}/timeseries_${mode}.csv" 2>/dev/null || true
     done
@@ -156,8 +201,13 @@ runs = [json.loads((out_dir / f"summary_{mode}_r{i}.json").read_text(encoding="u
         for i in range(1, n + 1) if (out_dir / f"summary_{mode}_r{i}.json").exists()]
 if runs:
     agg = {"load_mode": mode, "repeats": len(runs), "survived": all(r.get("survived") for r in runs)}
+    # Per-run identifiers/counters are not meaningful to median; carry them as lists.
+    passthrough = ("pid", "samples")
+    for k in passthrough:
+        if k in runs[0]:
+            agg[f"{k}_per_run"] = [r.get(k) for r in runs]
     for k, v in runs[0].items():
-        if k not in agg and isinstance(v, (int, float)) and not isinstance(v, bool):
+        if k not in agg and k not in passthrough and isinstance(v, (int, float)) and not isinstance(v, bool):
             med = statistics.median(r[k] for r in runs)
             agg[k] = round(med, 2) if isinstance(v, float) else int(round(med))
     (out_dir / f"summary_{mode}.json").write_text(json.dumps(agg, indent=2) + "\n", encoding="utf-8")

@@ -6,8 +6,10 @@
 #
 # Role in the experiment (CLAUDE.md):
 #   `monitor.py` is a CO-LOCATED VICTIM, not a defense being evaluated.
-#   Because its memory footprint is tiny (~10-15 MB), its `oom_score` is near
-#   zero, so the kernel OOM killer and `earlyoom` rarely kill it.
+#   Because its memory footprint is tiny (~10-15 MB), its `oom_score` sits near
+#   the ~666 floor (the displayed score runs 0..1333 and a near-empty process
+#   reads ~666, not 0), well below memory-heavy processes, so the kernel OOM
+#   killer and `earlyoom` rarely pick it.
 #
 # Two cgroup placement modes for systemd-oomd evaluation:
 #   Mode A — Separate unit in `system.slice` (this unit, default):

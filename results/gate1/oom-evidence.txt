@@ -1,0 +1,6 @@
+Nov 14 15:25:56 starving-vm kernel: oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),cpuset=/,mems_allowed=0,global_oom,task_memcg=/user.slice/user-1000.slice/session-11.scope,task=python3,pid=5085,uid=0
+Nov 14 15:25:56 starving-vm kernel: Out of memory: Killed process 5085 (python3) total-vm:2447856kB, anon-rss:2431436kB, file-rss:3752kB, shmem-rss:0kB, UID:0 pgtables:4828kB oom_score_adj:0
+Nov 14 15:26:31 starving-vm kernel: oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),cpuset=/,mems_allowed=0,global_oom,task_memcg=/user.slice/user-1000.slice/session-11.scope,task=python3,pid=5148,uid=0
+Nov 14 15:26:31 starving-vm kernel: Out of memory: Killed process 5148 (python3) total-vm:2448884kB, anon-rss:2432456kB, file-rss:3496kB, shmem-rss:0kB, UID:0 pgtables:4828kB oom_score_adj:0
+Nov 14 15:27:05 starving-vm kernel: oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),cpuset=/,mems_allowed=0,global_oom,task_memcg=/user.slice/user-1000.slice/session-11.scope,task=python3,pid=5193,uid=0
+Nov 14 15:27:05 starving-vm kernel: Out of memory: Killed process 5193 (python3) total-vm:2455052kB, anon-rss:2438624kB, file-rss:3268kB, shmem-rss:0kB, UID:0 pgtables:4844kB oom_score_adj:0
