@@ -34,6 +34,43 @@ H3/H5 story. Full explanation in `docs/gate1-findings.md`.
 
 ---
 
+## 1a. What was done this session (accomplishments)
+
+Environment brought up and verified, the LLM half debugged end-to-end, Gate 1
+proven, and everything committed. Concretely:
+
+- **VM verified** (issues #2/#4 effectively done): Ubuntu 26.04.1 LTS on
+  VirtualBox — real VM, `systemd` + `cgroup v2` + PSI all present; systemd
+  259.9-0ubuntu0.1 confirmed **CVE-2026-15059-patched**; swap 2 GB; `llm-svc`
+  user and built `llama.cpp` (CPU, AVX2/FMA, ~16 tok/s) already in place.
+- **LLM victim service debugged and proven working.** Root-caused the
+  `0 tokens/sec` failure to stale **root-owned files in `/run/starving-llm`**
+  blocking the `llm-svc` service; confirmed both `starving-llm` (mmap) and
+  `starving-llm-mlock` serve correctly. mlock pin verified: **VmLck 1.03 GB
+  (99.5% of weights)**.
+- **Found the real pressure recipe:** a single hog only bites with **swap OFF +
+  `vm.overcommit_memory=1` + hog ≈ 3000 MB** (smaller hogs/other settings leave
+  the model untouched). Documented why (swap escape valve; overcommit refusal).
+- **Gate 1 PASSED** — 3 repeats/mode, all three criteria. Premise confirmed:
+  ~73% of weights evicted under mmap, oom_score −132, inference stalled; mlock
+  pinned and fast. (`docs/gate1-findings.md`, data in `results/gate1/`.)
+- **Two bugs fixed and committed:** `RuntimeDirectoryPreserve=no` in both unit
+  files (self-clean the runtime dir); default `HOG_SIZE_MB` 2560 → 3000.
+- **Verified the fixes:** redeployed the fixed units and re-ran Gate 1 (passed,
+  0 errors), plus a regression test that re-planted the original root-owned-file
+  bug and confirmed the service now self-cleans and starts.
+- **Config persisted / VM left tidy:** overcommit=1 in `/etc/sysctl.d/`, swap
+  restored to the grid default (on), services stopped.
+- **Docs written:** `docs/gate1-findings.md` (results + viva-ready mechanism
+  explanations) and this handoff.
+- **Committed** on branch `fix/gate1-premise-sizing-runtime` (2 commits: the
+  Gate 1 fixes + results, and this doc). **Not yet pushed.**
+
+**Issues now genuinely done** (close with a note when ready): #3, #5, #9, #10,
+#11, #13 — and effectively #2, #4. Still open and owned by Track A: see §3.
+
+---
+
 ## 2. The shared environment (how to reproduce it)
 
 The VM currently lives on **owner B's machine** (VirtualBox, Ubuntu 26.04.1 LTS).
