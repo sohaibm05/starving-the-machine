@@ -21,10 +21,14 @@ SERVICE_USER="${SERVICE_USER:-llm-svc}"
 LLAMA_CPP_COMMIT="${LLAMA_CPP_COMMIT:-b4762}"
 MODEL_NAME="${MODEL_NAME:-Qwen2.5-1.5B-Instruct-Q4_K_M.gguf}"
 MODEL_URL="${MODEL_URL:-https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf}"
-# Single-hog size. On the ~3.9 GB VM a 2560 MB hog only clears cold page cache
-# and never evicts the LLM's hot weight pages; 3000 MB is the measured size that
-# forces clean-page reclaim of the mmap'd weights without OOM-killing anything
-# (Gate 1, swap off, vm.overcommit_memory=1). See docs/gate1-findings.md.
+# Single-hog size, TUNED FOR A ~3.9 GB VM. A 2560 MB hog only clears cold page
+# cache; 3000 MB (swap off) is the measured size that forces clean-page reclaim
+# of the mmap'd weights. Under mmap the kernel reclaims and the LLM survives;
+# under mlock the weights are pinned and unreclaimable, so the same hog ends in
+# an OOM kill. This is a function of total RAM, not a universal constant --
+# rescale it if TOTAL_RAM_MB differs. (overcommit=1 is NOT required: the hog
+# allocates incrementally, which heuristic overcommit mode 0 never refuses.)
+# See docs/gate1-findings.md.
 HOG_SIZE_MB="${HOG_SIZE_MB:-3000}"
 MEMORY_MIN_MB="${MEMORY_MIN_MB:-1400}"
 [[ ${EUID:-$(id -u)} -ne 0 ]] && SUDO="sudo" || SUDO=""
@@ -112,3 +116,11 @@ EOF
 log "Recorded controls to ${CONTROLS_FILE}:"
 cat "${CONTROLS_FILE}"
 log "Reminder: verify systemd package has CVE-2026-15059 patched and model (~$(( MODEL_BYTES / 1048576 )) MB) < hog RSS."
+
+# HOG_SIZE_MB=3000 is calibrated for a ~3910 MB VM. Warn if this host's RAM
+# differs enough that the hog would under- or over-shoot the reclaim window.
+_RAM_MB=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0) / 1024 ))
+if [[ "${_RAM_MB}" -gt 0 ]] && { [[ "${_RAM_MB}" -lt 3500 ]] || [[ "${_RAM_MB}" -gt 4400 ]]; }; then
+    _SUGGEST=$(( _RAM_MB - MODEL_BYTES / 1048576 + 300 ))
+    log "WARNING: this VM has ${_RAM_MB} MB RAM, not ~3910 MB. HOG_SIZE_MB=${HOG_SIZE_MB} is tuned for 3910 MB; consider HOG_SIZE_MB≈${_SUGGEST} (RAM - model + ~300 MB) so pressure reaches the weights without trivial OOM. Re-run with HOG_SIZE_MB set."
+fi

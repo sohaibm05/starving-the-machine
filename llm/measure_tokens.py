@@ -5,7 +5,12 @@ llm/measure_tokens.py — LLM throughput and kernel/cgroup v2 memory telemetry s
 Attaches to the running LLM process (via --pid or STATE_DIR/llm.pid) and samples:
   - STATE_DIR/tokens_per_sec & load_mode
   - /proc/<pid>/status       : VmRSS, VmLck, RssFile, RssAnon (kB)
-  - /proc/<pid>/oom_score*   : kernel badness score (0..1000) and oom_score_adj
+  - /proc/<pid>/oom_score*   : kernel badness score and oom_score_adj. NOTE the
+                               displayed oom_score is (1000 + badness_permille) * 2/3
+                               on this kernel (fs/proc/base.c): range 0..1333, and a
+                               process using ~no memory reads ~666, not 0. It also
+                               folds in swap, so raw scores are NOT comparable
+                               between swap-on and swap-off cells.
   - /proc/<pid>/stat         : minor and major page faults (minflt, majflt)
   - /sys/fs/cgroup/<cg>/...  : memory.current, memory.stat (pgscan, pgmajfault),
                                and memory.pressure (PSI some/full avg10)

@@ -37,13 +37,14 @@ User=llm-svc
 Group=llm-svc
 Slice=system.slice
 
-# Creates /run/starving-llm owned by llm-svc:llm-svc, recreated clean on every
-# start. Preserve=no avoids stale files from a prior run (e.g. a root-owned
-# api.key left by a manual `sudo run_llm.sh`) blocking the llm-svc service, and
-# guarantees each trial starts from a clean state.
+# Creates /run/starving-llm owned by llm-svc:llm-svc. Preserve=yes is deliberate:
+# the directory must survive an OOM kill of the LLM so the monitor and harness can
+# still read llm.pid / tokens_per_sec / monitor_status.json for the post-mortem.
+# run_llm.sh clears its own stale files at startup, so a leftover (even root-owned)
+# api.key can't block the llm-svc service.
 RuntimeDirectory=starving-llm
 RuntimeDirectoryMode=0755
-RuntimeDirectoryPreserve=no
+RuntimeDirectoryPreserve=yes
 
 Environment="REPO_ROOT=/opt/starving-the-machine"
 Environment="STATE_DIR=/run/starving-llm"

@@ -22,15 +22,18 @@ the exact order of what you (owner A) need to build next.
 ### The one result that matters (Gate 1, median of 3 repeats)
 | | mmap | mlock |
 |---|---|---|
-| tokens/sec under pressure | **0.54** | **15.16** |
-| weight pages evicted | **795 MB (73%)** | ~0 |
+| tokens/sec | **0.54** (under pressure) | **15.16** (after the hog was OOM-killed) |
+| weight pages evicted | **~777 MiB (73%)** | ~0 (pinned) |
 | oom_score change | **−132** | ~0 |
 | cgroup pgscan | **2.2 M** | 6.9 k |
 
-Meaning: under memory pressure the kernel evicts the mmap'd model's clean weight
-pages. That stalls inference **and lowers its oom_score** (so it's a *harder*
-kill target for the kernel killer / earlyoom). mlock prevents both. This is the
-H3/H5 story. Full explanation in `docs/gate1-findings.md`.
+Meaning: under mmap the kernel evicts the model's clean weight pages, which stalls
+inference **and lowers its oom_score** (a *harder* kill target for the kernel
+killer / earlyoom). Under mlock the weights can't be evicted, so the pressure
+instead ended in an **OOM kill of the hog** every trial (journal-confirmed) —
+mlock's 15 tok/s is the recovery *after* that, not mlock absorbing the pressure.
+This confirms the reclaim **mechanism** (H5, and the H3 signals); the kill-rate
+hypotheses are Gate 2. Full explanation in `docs/gate1-findings.md`.
 
 ---
 
@@ -49,22 +52,28 @@ proven, and everything committed. Concretely:
   `starving-llm-mlock` serve correctly. mlock pin verified: **VmLck 1.03 GB
   (99.5% of weights)**.
 - **Found the real pressure recipe:** a single hog only bites with **swap OFF +
-  `vm.overcommit_memory=1` + hog ≈ 3000 MB** (smaller hogs/other settings leave
-  the model untouched). Documented why (swap escape valve; overcommit refusal).
-- **Gate 1 PASSED** — 3 repeats/mode, all three criteria. Premise confirmed:
-  ~73% of weights evicted under mmap, oom_score −132, inference stalled; mlock
-  pinned and fast. (`docs/gate1-findings.md`, data in `results/gate1/`.)
-- **Two bugs fixed and committed:** `RuntimeDirectoryPreserve=no` in both unit
-  files (self-clean the runtime dir); default `HOG_SIZE_MB` 2560 → 3000.
-- **Verified the fixes:** redeployed the fixed units and re-ran Gate 1 (passed,
-  0 errors), plus a regression test that re-planted the original root-owned-file
-  bug and confirmed the service now self-cleans and starts.
+  hog ≈ 3000 MB** (a 2560 MB hog only clears cold cache). overcommit=1 is a fixed
+  control we keep but it is **not** required (verified with overcommit=0). The
+  real variable was hog size.
+- **Gate 1 PASSED** — 3 repeats/mode, the reclaim **mechanism** confirmed: ~73%
+  of weights evicted under mmap, oom_score −132, inference stalled. Under mlock
+  the weights are pinned and the **hog was OOM-killed** every trial (journal-
+  confirmed) — so mlock's steady ~15 tok/s is the post-kill recovery, not mlock
+  "handling" pressure. Kill-rate hypotheses (H1–H4) are Gate 2, not Gate 1.
+  (`docs/gate1-findings.md`, data in `results/gate1/`.)
+- **Bugs fixed and committed:** stale-runtime-dir handling — kept
+  `RuntimeDirectoryPreserve=yes` (so the dir survives an OOM kill for the
+  post-mortem) and made `run_llm.sh` clear its own stale files at startup +
+  refuse to run as root without `--state-dir`; default `HOG_SIZE_MB` 2560 → 3000.
+- **Verified the fixes:** redeployed and re-ran Gate 1 (passed, 0 errors), plus a
+  regression test that re-planted a genuine root-owned `api.key` and confirmed the
+  service self-cleans and starts with `Preserve=yes`.
 - **Config persisted / VM left tidy:** overcommit=1 in `/etc/sysctl.d/`, swap
   restored to the grid default (on), services stopped.
 - **Docs written:** `docs/gate1-findings.md` (results + viva-ready mechanism
   explanations) and this handoff.
-- **Committed** on branch `fix/gate1-premise-sizing-runtime` (2 commits: the
-  Gate 1 fixes + results, and this doc). **Not yet pushed.**
+- **Committed** on branch `fix/gate1-premise-sizing-runtime` (Gate 1 fixes +
+  results, this handoff, and a round of review-correction commits).
 
 **Issues now genuinely done** (close with a note when ready): #3, #5, #9, #10,
 #11, #13 — and effectively #2, #4. Still open and owned by Track A: see §3.
@@ -90,19 +99,21 @@ sudo ./llm/setup.sh      # builds llama.cpp, downloads model, makes llm-svc user
 | RAM | ~3.9 GB fixed | small so pressure is cheap; no ballooning |
 | Model | Qwen2.5-1.5B Q4_K_M, 1.04 GB | ~27% of RAM (not trivially fattest) |
 | systemd | 259.9-0ubuntu0.1 | **CVE-2026-15059 patched** ✅ (your issue #4, done) |
-| vm.overcommit_memory | **1** | persisted in `/etc/sysctl.d/99-starving.conf`; **required** or a single big hog gets refused and fizzles |
+| vm.overcommit_memory | **1** | persisted in `/etc/sysctl.d/99-starving.conf`; a fixed control, **not required** (the incremental hog isn't refused in mode 0) |
 | swap | 2 GB (variable) | **premise needs swap OFF**; the grid tests both |
-| single-hog size | **3000 MB** | measured: evicts hot weight pages w/o OOM on this VM |
+| single-hog size | **3000 MB** | the variable that mattered; tuned to this VM's 3.9 GB — rescale for other RAM |
 
 ### Gotchas that cost us hours (don't repeat them)
 1. **Always drive the LLM via `systemctl`**, never `sudo ./llm/run_llm.sh`
-   directly. A manual root run leaves root-owned files in `/run/starving-llm`
-   that block the service. (Fixed now with `RuntimeDirectoryPreserve=no`, but
-   still — use systemctl.)
-2. **A single hog needs swap OFF + overcommit=1 to create real pressure.** With
-   swap on, the hog's own pages just swap out and the model is never touched.
+   directly. A manual root run used to leave root-owned files in
+   `/run/starving-llm` that blocked the service. `run_llm.sh` now self-cleans and
+   refuses to run as root without `--state-dir`, but still — use systemctl.
+2. **A single hog needs swap OFF to create real pressure.** With swap on, the
+   hog's own pages just swap out and the model is never touched. (overcommit is
+   *not* the lever — the incremental hog isn't refused in mode 0.)
 3. **Size matters.** A 2560 MB hog only clears cold cache; it took 3000 MB to
-   evict the model's *hot* (in-use) weight pages. This is integrity-check #1.
+   evict the model's *hot* (in-use) weight pages. This is integrity-check #1, and
+   it's RAM-dependent — rescale the hog for a different VM size.
 
 ### Note on VM access
 Owner B's VM has a temporary SSH key + passwordless sudo set up so it could be
@@ -126,8 +137,10 @@ Your critical path unblocks the H1 kill tests. Priority order:
    both attack strategies are yours and consistent. Target size for this VM:
    ~3000 MB (see controls).
 3. **Hog #2 — many small forks** (`attacker/hog_many`, issue #14). The DIMVA
-   pattern: fork many small children that each allocate a little. This is the
-   strategy that works *even with overcommit=0*, so it matters for the grid.
+   pattern: fork many small children that each allocate a little. Its value is
+   spreading memory across many processes (each a low-RSS OOM target), which is
+   what makes the single kernel OOM kill land on the *victim* rather than the
+   attacker — the core DIMVA steering trick.
 
 ### P1 — the measurement engine
 4. **Harness** (`harness/run.sh`, issues #16/#18/#20). Per grid cell:
@@ -175,10 +188,14 @@ Your critical path unblocks the H1 kill tests. Priority order:
 ---
 
 ## 5. Hypotheses status
-- **H5** (reclaim lowers tokens/sec): ✅ confirmed (0.54 vs 15.16).
-- **H3** (mlock inverts signals): ✅ direction confirmed (oom_score + pgscan).
-- **H1** (a hog makes a manager kill the LLM): **next** — needs your hogs + the
-  managers armed. This is Gate 2.
+- **H5** (reclaim lowers tokens/sec): ✅ confirmed (0.54 tok/s under pressure vs
+  the ~16.5 tok/s mlock baseline).
+- **H3** (mlock inverts signals): **mechanism consistent, not confirmed.** Gate 1
+  measured the signals (oom_score, pgscan), which point the right way; H3's
+  falsifier is about kill rates per manager, which needs the grid.
+- **H1** (a hog makes a manager kill the LLM): **next (Gate 2)** — needs your hogs
+  + the managers armed. (Gate 1 saw the kernel kill the *hog* under mlock, with no
+  manager armed and the attacker unprotected — not H1 yet.)
 - **H2, H4:** need the full grid.
 
 ---

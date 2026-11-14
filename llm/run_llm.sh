@@ -56,6 +56,14 @@ if [[ "${LOAD_MODE}" != "mmap" && "${LOAD_MODE}" != "mlock" ]]; then
     exit 2
 fi
 
+# Refuse to run as root without an explicit --state-dir: that would default to the
+# shared /run/starving-llm and write root-owned files there, which the llm-svc
+# service then can't overwrite. Always start the victim via systemctl.
+if [[ ${EUID:-$(id -u)} -eq 0 && -z "${STATE_DIR}" ]]; then
+    echo "[run_llm.sh] ERROR: refusing to run as root without --state-dir (would leave root-owned files in the shared runtime dir). Use 'systemctl start starving-llm.service' instead." >&2
+    exit 2
+fi
+
 if [[ -z "${STATE_DIR}" ]]; then
     if mkdir -p /run/starving-llm 2>/dev/null && [[ -w /run/starving-llm ]]; then
         STATE_DIR="/run/starving-llm"
@@ -107,10 +115,29 @@ try:
 except OSError:
     pass
 
+def reset_state_files(state_dir: Path) -> None:
+    # Remove stale state from a previous run before recreating it. These files may
+    # be owned by root (e.g. left by a manual run) but live in a dir owned by
+    # llm-svc, so unlinking them only needs write permission on the directory --
+    # which the service user has. This keeps RuntimeDirectoryPreserve=yes safe so
+    # the shared dir survives an OOM kill of the LLM (the monitor and harness read
+    # it), while never letting a stale api.key block startup.
+    for name in ("api.key", "llm.pid", "load_mode", "tokens_per_sec", "tokens_per_sec.tmp"):
+        try:
+            (state_dir / name).unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass
+
 def write_api_key(state_dir: Path) -> str:
     api_key = secrets.token_hex(32)
     api_key_file = state_dir / "api.key"
-    fd = os.open(str(api_key_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        api_key_file.unlink()  # drop any stale (possibly root-owned) key first
+    except FileNotFoundError:
+        pass
+    fd = os.open(str(api_key_file), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(f"{api_key}\n")
     try:
@@ -153,6 +180,8 @@ def verify_port_owner(pid: int, port: int, proc_root: Path = Path("/proc")):
 
 state_dir, load_mode, model_kb = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3])
 backend, port, api_key_flag, prompt, cmd = sys.argv[4], int(sys.argv[5]), sys.argv[6], sys.argv[7], sys.argv[8:]
+
+reset_state_files(state_dir)
 
 api_key = ""
 if backend == "server":

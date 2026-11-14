@@ -3,7 +3,8 @@
 monitor/monitor.py — Lightweight rule-based security & health monitor for the LLM
 
 Role in the experimental design (CLAUDE.md):
-  Co-located victim process (~10–15 MB RSS, near-zero oom_score). Rarely chosen
+  Co-located victim process (~10–15 MB RSS, so oom_score near the ~666 floor --
+  the displayed score runs 0..1333, not 0..1000). Rarely chosen
   by the kernel OOM killer or earlyoom, but killed alongside the LLM by
   systemd-oomd when placed in the same cgroup (Mode B "blinding the watcher").
 

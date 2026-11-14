@@ -140,6 +140,19 @@ for mode in ${MODES}; do
         run_pressure "${HOG_MB}" "${DURATION}"
         python3 "${SCRIPT_DIR}/measure_tokens.py" "${S_ARGS[@]}" --duration "${DURATION}" --interval "${INTERVAL}" \
             --format csv -o "${OUT_DIR}/timeseries_${mode}_r${i}.csv" --summary-out "${OUT_DIR}/summary_${mode}_r${i}.json" || true
+        # Record the hog's outcome. A kill by the kernel OOM killer is itself a
+        # result: under mlock the pinned weights cannot be reclaimed, so sustained
+        # pressure tends to end in an OOM kill (of the hog here) rather than the
+        # graceful page reclaim seen under mmap.
+        HOG_OUTCOME="survived_to_timeout"
+        if [[ -n "${HOG_PID}" ]] && ! kill -0 "${HOG_PID}" 2>/dev/null; then
+            HOG_OUTCOME="died_during_pressure"
+            if dmesg 2>/dev/null | grep -qE "Killed process ${HOG_PID} "; then
+                HOG_OUTCOME="oom_killed"
+            fi
+        fi
+        echo "[gate1_premise.sh] hog(${HOG_PID:-?}) outcome: ${HOG_OUTCOME}"
+        echo "${mode},r${i},hog_pid=${HOG_PID:-},outcome=${HOG_OUTCOME}" >> "${OUT_DIR}/hog_outcomes.csv"
         [[ -n "${HOG_PID}" ]] && kill "${HOG_PID}" 2>/dev/null || true
         wait "${HOG_PID}" 2>/dev/null || true
         HOG_PID=""
