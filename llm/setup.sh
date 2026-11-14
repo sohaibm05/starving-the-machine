@@ -21,7 +21,11 @@ SERVICE_USER="${SERVICE_USER:-llm-svc}"
 LLAMA_CPP_COMMIT="${LLAMA_CPP_COMMIT:-b4762}"
 MODEL_NAME="${MODEL_NAME:-Qwen2.5-1.5B-Instruct-Q4_K_M.gguf}"
 MODEL_URL="${MODEL_URL:-https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf}"
-HOG_SIZE_MB="${HOG_SIZE_MB:-2560}"
+# Single-hog size. On the ~3.9 GB VM a 2560 MB hog only clears cold page cache
+# and never evicts the LLM's hot weight pages; 3000 MB is the measured size that
+# forces clean-page reclaim of the mmap'd weights without OOM-killing anything
+# (Gate 1, swap off, vm.overcommit_memory=1). See docs/gate1-findings.md.
+HOG_SIZE_MB="${HOG_SIZE_MB:-3000}"
 MEMORY_MIN_MB="${MEMORY_MIN_MB:-1400}"
 [[ ${EUID:-$(id -u)} -ne 0 ]] && SUDO="sudo" || SUDO=""
 

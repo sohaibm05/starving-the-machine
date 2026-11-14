@@ -39,10 +39,13 @@ Slice=system.slice
 # Required so unprivileged llm-svc can pin the full ~1-2 GB GGUF weights in RAM
 LimitMEMLOCK=infinity
 
-# Creates /run/starving-llm owned by llm-svc:llm-svc
+# Creates /run/starving-llm owned by llm-svc:llm-svc, recreated clean on every
+# start. Preserve=no avoids stale files from a prior run (e.g. a root-owned
+# api.key left by a manual `sudo run_llm.sh`) blocking the llm-svc service, and
+# guarantees each trial starts from a clean state.
 RuntimeDirectory=starving-llm
 RuntimeDirectoryMode=0755
-RuntimeDirectoryPreserve=yes
+RuntimeDirectoryPreserve=no
 
 Environment="REPO_ROOT=/opt/starving-the-machine"
 Environment="STATE_DIR=/run/starving-llm"
