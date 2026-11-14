@@ -170,6 +170,22 @@ Your critical path unblocks the H1 kill tests. Priority order:
 10. **Run the grid** (#29), then **kill-rate analysis** (#32: binomial CIs,
     no-kill in the denominator). Track B owns the latency/median side (#33).
 
+### Gate 2 measurement gotchas (learned in Gate 1 — bake into the harness)
+- **systemd-oomd is on by default and watches some cgroups** (typically a swap
+  rule on `-.slice` and a pressure rule on `user@.service`). It did nothing in
+  Gate 1 only because swap was off and the hog sat in an SSH session scope. In
+  **swap-on cells**, or if the attacker is launched via `systemd-run --user`,
+  oomd *can* fire. Run **`oomctl`** each run to record what it's actually watching,
+  and **stop oomd** in the kernel-only and earlyoom cells (one daemon per run).
+- **Record the attacker's `oom_score_adj` every run.** It depends on how the hog
+  is launched (an SSH session inherits 0; user-manager units can start higher),
+  and it directly changes who the kernel picks.
+- **Exit code 137 only means "SIGKILLed", not *who* did it.** oomd also kills with
+  SIGKILL. So `hog_outcomes.csv` rc is necessary but not sufficient — the harness
+  must still attribute each kill via **dmesg** (kernel killer) and the **daemon
+  journal** (earlyoom/oomd). `hog_outcomes.csv` tells you *that* the hog died, not
+  *which manager* did it.
+
 ---
 
 ## 4. How A and B plug together (integration points)

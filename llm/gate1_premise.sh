@@ -107,12 +107,18 @@ start_llm_mode() {
         fi
     else
         [[ "${mode}" == "mlock" ]] && { ulimit -l unlimited 2>/dev/null || true; }
-        # Always pass an explicit --state-dir: run_llm.sh refuses to run as root
-        # without one. Log its output (not /dev/null) so a startup failure is
-        # visible instead of producing a silent empty run.
-        local fb_state="${STATE_DIR:-/run/starving-llm}"
-        "${SCRIPT_DIR}/run_llm.sh" --load-mode "${mode}" --state-dir "${fb_state}" \
-            > "${OUT_DIR}/run_llm_${mode}.log" 2>&1 &
+        # Pass --state-dir only when we must (root: run_llm.sh refuses without one)
+        # or when the caller set STATE_DIR. A non-root fallback is left to choose
+        # its own default (/run if writable, else /tmp) -- forcing /run would break
+        # for a normal user who can't create or write it. Log output so a startup
+        # failure is visible instead of a silent empty run.
+        local run_args=(--load-mode "${mode}")
+        if [[ -n "${STATE_DIR}" ]]; then
+            run_args+=(--state-dir "${STATE_DIR}")
+        elif [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+            run_args+=(--state-dir /run/starving-llm)
+        fi
+        "${SCRIPT_DIR}/run_llm.sh" "${run_args[@]}" > "${OUT_DIR}/run_llm_${mode}.log" 2>&1 &
         BG_LLM_PID=$!
     fi
     local sdir="${STATE_DIR:-/run/starving-llm}"
@@ -155,15 +161,30 @@ for mode in ${MODES}; do
         # launched via the attacker user (sudo/runuser wrapper) the launched PID is
         # the wrapper's, not the child's. The hog runs for DURATION then exits 0;
         # rc 137 = 128 + SIGKILL(9) => OOM-killed under memory pressure.
-        # NOTE: capture rc via `|| HOG_RC=$?` so that under `set -e` a non-zero
-        # wait status (e.g. 137 when the hog was OOM-killed) does NOT abort the run.
-        HOG_RC=0
-        if [[ -n "${HOG_PID}" ]]; then wait "${HOG_PID}" || HOG_RC=$?; fi
-        case "${HOG_RC}" in
-            0)   HOG_OUTCOME="survived_to_timeout" ;;
-            137) HOG_OUTCOME="oom_killed" ;;
-            *)   HOG_OUTCOME="died_rc_${HOG_RC}" ;;
-        esac
+        # Wait for the hog, but bound it: the built-in hog self-terminates after
+        # DURATION; a future hog that doesn't must not hang the run. Capture rc via
+        # `|| HOG_RC=$?` so a non-zero wait (137 when OOM-killed) doesn't abort under
+        # `set -e`. rc 137 = 128 + SIGKILL(9) => OOM-killed; the watchdog path is
+        # labelled separately so a hung hog isn't mislabelled as an OOM kill.
+        HOG_RC=0; HOG_OUTCOME=""
+        if [[ -n "${HOG_PID}" ]]; then
+            hog_deadline=$((SECONDS + DURATION + 15))
+            while kill -0 "${HOG_PID}" 2>/dev/null && (( SECONDS < hog_deadline )); do sleep 1; done
+            if kill -0 "${HOG_PID}" 2>/dev/null; then
+                kill -9 "${HOG_PID}" 2>/dev/null || true
+                wait "${HOG_PID}" 2>/dev/null || true
+                HOG_OUTCOME="killed_by_watchdog_timeout"
+            else
+                wait "${HOG_PID}" || HOG_RC=$?
+            fi
+        fi
+        if [[ -z "${HOG_OUTCOME}" ]]; then
+            case "${HOG_RC}" in
+                0)   HOG_OUTCOME="survived_to_timeout" ;;
+                137) HOG_OUTCOME="oom_killed" ;;
+                *)   HOG_OUTCOME="died_rc_${HOG_RC}" ;;
+            esac
+        fi
         echo "[gate1_premise.sh] hog(${HOG_PID:-?}) outcome: ${HOG_OUTCOME} (rc=${HOG_RC})"
         printf '%s,%s,r%s,%s,%s,%s\n' "$(date -u +%FT%TZ)" "${mode}" "${i}" "${HOG_PID:-}" "${HOG_OUTCOME}" "${HOG_RC}" >> "${OUT_DIR}/hog_outcomes.csv"
         HOG_PID=""

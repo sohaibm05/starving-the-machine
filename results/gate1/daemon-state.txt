@@ -1,4 +1,5 @@
-# OOM-manager daemon state during Gate 1 (recorded 2026-11-14T16:37:46Z)
+# OOM-manager daemon state, recorded AFTER the Gate 1 run (2026-11-14T16:37:46Z,
+# ~70 min post-run; daemon enablement did not change in between).
 # The kernel OOM killer is always on and performed all Gate 1 kills.
 systemd-oomd: active=active enabled=disabled  (running by Ubuntu default, but took no action)
 earlyoom:     active=inactive enabled=disabled
