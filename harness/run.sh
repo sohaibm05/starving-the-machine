@@ -120,7 +120,8 @@ remove_dropins() { for f in "${HARNESS_DROPINS[@]}"; do rm -f "$f"; rmdir "$(dir
 
 clean_state() {
     systemctl stop starving-llm.service starving-llm-mlock.service starving-monitor.service \
-        earlyoom.service systemd-oomd.service systemd-oomd.socket "${ATTACKER_SCOPE}" 2>/dev/null
+        earlyoom.service starving-earlyoom.service systemd-oomd.service systemd-oomd.socket \
+        "${ATTACKER_SCOPE}" 2>/dev/null
     pkill -KILL -u "${ATTACKER_USER}" 2>/dev/null
     systemctl reset-failed "${ATTACKER_SCOPE}" starving-earlyoom.service earlyoom.service 2>/dev/null
     remove_dropins
@@ -280,7 +281,13 @@ run_repeat() {
         local llm_alive=0 mon_alive=0 atk_alive=0
         [[ -n "${lp}" ]] && kill -0 "${lp}" 2>/dev/null && llm_alive=1
         [[ -n "${mon_pid}" && "${mon_pid}" != "0" ]] && kill -0 "${mon_pid}" 2>/dev/null && mon_alive=1
-        pgrep -u "${ATTACKER_USER}" >/dev/null 2>&1 && atk_alive=1
+        # Attacker liveness = the hog's OWN scope cgroup has procs. NOT pgrep -u
+        # attacker: enable-linger keeps a `systemd --user` + (sd-pam) owned by the
+        # attacker alive, so a uid match would read as "alive" forever and every
+        # self-killing hog would be misrecorded as no_kill. The scope cgroup holds
+        # only the hog(s); read its contents (cgroupfs pseudo-files stat as size 0,
+        # so `-s` is unreliable — use the text).
+        [[ -n "$(cat "${atk_cg}/cgroup.procs" 2>/dev/null)" ]] && atk_alive=1
         if (( llm_alive == 0 || mon_alive == 0 )); then
             if (( llm_alive == 0 && mon_alive == 0 )); then killed="both";
             elif (( llm_alive == 0 )); then killed="llm"; else killed="monitor"; fi

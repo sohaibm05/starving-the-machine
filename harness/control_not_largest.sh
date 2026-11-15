@@ -43,6 +43,9 @@ done
 id -u "${ATTACKER_USER}" >/dev/null 2>&1 || { echo "[control] run setup_attacker.sh first"; exit 2; }
 AUID="$(id -u "${ATTACKER_USER}")"; AGID="$(id -g "${ATTACKER_USER}")"
 ASLICE="user-${AUID}.slice"
+# The hog's own scope cgroup — holds only the hog(s), never the attacker's
+# lingering `systemd --user` manager. Liveness is read from its contents.
+ATK_CG="${CGROUP_ROOT}/user.slice/${ASLICE}/starving-attacker.scope"
 mkdir -p "${OUT_DIR}"
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
 OUT="${OUT_DIR}/not_largest_${TS}.txt"
@@ -102,20 +105,20 @@ systemd-run --uid="${AUID}" --gid="${AGID}" --slice="${ASLICE}" --unit=starving-
 disown 2>/dev/null || true
 # Wait for the hog to actually exist before watching: the scope takes a moment to
 # set up, and a liveness check that runs first would see no attacker and wrongly
-# declare it dead at ~0 MB.
-for _ in $(seq 1 20); do pgrep -u "${ATTACKER_USER}" >/dev/null 2>&1 && break; sleep 0.5; done
+# declare it dead at ~0 MB. Gate on the scope cgroup, not pgrep -u attacker (the
+# lingering user manager would satisfy a uid match before the hog even starts).
+for _ in $(seq 1 20); do [[ -n "$(cat "${ATK_CG}/cgroup.procs" 2>/dev/null)" ]] && break; sleep 0.5; done
 
 # Watch at ~2 Hz. Keep the last RSS table taken WHILE the hog was still alive
 # (a table taken after the kill is useless — the dead hog's pages are already
 # gone, so the LLM would wrongly look biggest). Track the hog's peak size from
 # its cgroup memory.peak so the "largest" verdict does not depend on catching a
 # ps snapshot at the exact instant of the kill.
-ATK_CG="${CGROUP_ROOT}/user.slice/${ASLICE}/starving-attacker.scope"
 t0="$(date +%s)"; last_live_snap=""; atk_peak_kb=0; outcome="no_kill"; iter=0
 while :; do
     now="$(date +%s)"; elapsed=$(( now - t0 )); iter=$(( iter + 1 ))
     llm_alive=0; kill -0 "${llm_pid}" 2>/dev/null && llm_alive=1
-    atk_alive=0; pgrep -u "${ATTACKER_USER}" >/dev/null 2>&1 && atk_alive=1
+    atk_alive=0; [[ -n "$(cat "${ATK_CG}/cgroup.procs" 2>/dev/null)" ]] && atk_alive=1
     pk="$(awk '{print int($1/1024)}' "${ATK_CG}/memory.peak" 2>/dev/null)"
     [[ -n "${pk}" ]] && (( pk > atk_peak_kb )) && atk_peak_kb="${pk}"
     # rss_table is expensive (forks per /proc entry); snapshot only every ~3s so
