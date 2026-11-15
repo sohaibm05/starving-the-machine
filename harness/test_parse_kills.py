@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+# =============================================================================
+# harness/test_parse_kills.py  (Refs #18)
+#
+# Plain-unittest coverage for parse_kills.py. Runs with NO VM and NO journal:
+#
+#     python3 -m unittest harness/test_parse_kills.py -v
+#     # or:  cd harness && python3 -m unittest test_parse_kills -v
+#
+# Fixtures are built from the real message formats confirmed from source
+# (citations in parse_kills.py's header). They are hand-written, so they are
+# only as good as those formats -- capture real samples on the VM and diff:
+#
+#   # 1. Trigger a kill (example: kernel arm, swap off, growing hog as attacker)
+#   sudo swapoff -a
+#   runuser -u attacker -- ./attacker/hog_single --until-killed \
+#       --progress-file /tmp/hog.mb
+#
+#   # 2. Dump the exact journal lines each manager wrote (last 10 min):
+#   SINCE=$(date -d '10 min ago' +%s)
+#   journalctl -k            -o json --since @$SINCE | grep -i 'Killed process\|oom-kill:'
+#   journalctl -u earlyoom   -o json --since @$SINCE | grep -i 'sending'
+#   journalctl -u systemd-oomd -o json --since @$SINCE | grep -i 'Killed'
+#
+#   # 3. Run the parser against the same window and eyeball the records:
+#   ./harness/parse_kills.py --since-epoch $SINCE --attacker-uid "$(id -u attacker)"
+#
+# If a real line's wording differs (e.g. a newer earlyoom, or a kernel that
+# renamed a field), update the regexes in parse_kills.py and the fixtures here
+# together, keeping the source citation current.
+# =============================================================================
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import parse_kills  # noqa: E402
+
+
+def entry(message, ts_us="1763200000000000", **fields):
+    e = {"MESSAGE": message, "__REALTIME_TIMESTAMP": ts_us}
+    e.update(fields)
+    return e
+
+
+# --- Fixtures: exact source wording ------------------------------------------
+# kernel mm/oom_kill.c __oom_kill_process() + dump_oom_victim()
+K_CONSTRAINT_HOG = (
+    "oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),cpuset=session-3.scope,"
+    "mems_allowed=0,global_oom,task_memcg=/user.slice/user-1001.slice/session-3.scope,"
+    "task=hog_single,pid=4242,uid=1001"
+)
+K_KILL_HOG = (
+    "Out of memory: Killed process 4242 (hog_single) total-vm:3080000kB, "
+    "anon-rss:3072000kB, file-rss:0kB, shmem-rss:0kB, UID:1001 pgtables:6080kB "
+    "oom_score_adj:0"
+)
+K_KILL_LLM = (
+    "Memory cgroup out of memory: Killed process 2000 (llama-server) "
+    "total-vm:2400000kB, anon-rss:50000kB, file-rss:700000kB, shmem-rss:0kB, "
+    "UID:998 pgtables:5000kB oom_score_adj:0"
+)
+# earlyoom kill.c kill_process()
+E_V182_LLM = ('sending SIGTERM to process 2000 uid 998 "llama-server": '
+              'oom_score 833, VmRSS 1100 MiB, cmdline "llama-server -m model.gguf"')
+E_MASTER_HOG = ('sending SIGKILL to process 4242 uid 1001 "hog_single": '
+                'oom_score 1200, oom_score_adj 0, VmRSS 3000 MiB, '
+                'cmdline "hog_single --until-killed"')
+E_LEGACY_BADNESS = ('sending SIGTERM to process 2001 uid 998 "llama-cli": '
+                    'badness 745, VmRSS 1100 MiB')
+# systemd-oomd oomd-manager.c
+O_PRESSURE = (
+    "Killed /user.slice/user-1001.slice/user@1001.service/session.slice/hog.scope "
+    "due to memory pressure for /user.slice/user-1001.slice being 62.00% > 50.00% "
+    "for > 20s with reclaim activity"
+)
+O_SWAP_LLM = (
+    "Killed /system.slice/starving-llm.service due to memory used (3500000) / "
+    "total (4000000) and swap used (1900000) / total (2000000) being more than 90.00%"
+)
+
+
+class TestKernel(unittest.TestCase):
+    def test_hog_kill_with_cgroup_from_constraint(self):
+        recs = parse_kills.parse_entries(
+            [entry(K_CONSTRAINT_HOG), entry(K_KILL_HOG)], attacker_uid=1001)
+        self.assertEqual(len(recs), 1)
+        r = recs[0]
+        self.assertEqual(r["killer"], "kernel")
+        self.assertEqual(r["victim_pid"], 4242)
+        self.assertEqual(r["victim_comm"], "hog_single")
+        self.assertEqual(r["uid"], 1001)
+        self.assertEqual(r["anon_rss_kb"], 3072000)
+        self.assertEqual(r["file_rss_kb"], 0)
+        self.assertEqual(r["oom_score_adj"], 0)
+        self.assertEqual(r["victim_unit_or_cgroup"],
+                         "/user.slice/user-1001.slice/session-3.scope")
+        self.assertEqual(r["victim_class"], "attacker")
+
+    def test_constraint_line_after_kill_still_attaches(self):
+        # Order independence: summary can appear either side of the kill line.
+        recs = parse_kills.parse_entries([entry(K_KILL_HOG), entry(K_CONSTRAINT_HOG)])
+        self.assertEqual(recs[0]["victim_unit_or_cgroup"],
+                         "/user.slice/user-1001.slice/session-3.scope")
+
+    def test_memcg_oom_message_prefix_classifies_llm(self):
+        recs = parse_kills.parse_entries([entry(K_KILL_LLM)])
+        self.assertEqual(len(recs), 1)
+        self.assertEqual(recs[0]["victim_comm"], "llama-server")
+        self.assertEqual(recs[0]["file_rss_kb"], 700000)
+        self.assertEqual(recs[0]["victim_class"], "llm")
+
+    def test_message_as_byte_list(self):
+        recs = parse_kills.parse_entries([entry(list(K_KILL_HOG.encode("utf-8")))])
+        self.assertEqual(recs[0]["victim_pid"], 4242)
+
+
+class TestEarlyoom(unittest.TestCase):
+    def test_v182_format_no_adj(self):
+        recs = parse_kills.parse_entries(
+            [entry(E_V182_LLM, SYSLOG_IDENTIFIER="earlyoom")])
+        r = recs[0]
+        self.assertEqual(r["killer"], "earlyoom")
+        self.assertEqual(r["victim_pid"], 2000)
+        self.assertEqual(r["uid"], 998)
+        self.assertEqual(r["victim_comm"], "llama-server")
+        self.assertIsNone(r["oom_score_adj"])
+        self.assertEqual(r["victim_class"], "llm")
+
+    def test_master_format_with_adj(self):
+        recs = parse_kills.parse_entries(
+            [entry(E_MASTER_HOG, SYSLOG_IDENTIFIER="earlyoom")], attacker_uid=1001)
+        r = recs[0]
+        self.assertEqual(r["oom_score_adj"], 0)
+        self.assertEqual(r["victim_class"], "attacker")
+
+    def test_legacy_badness_wording(self):
+        recs = parse_kills.parse_entries(
+            [entry(E_LEGACY_BADNESS, SYSLOG_IDENTIFIER="earlyoom")])
+        self.assertEqual(recs[0]["victim_pid"], 2001)
+        self.assertEqual(recs[0]["victim_class"], "llm")  # llama-cli
+
+
+class TestOomd(unittest.TestCase):
+    def test_pressure_kill_attacker_slice(self):
+        recs = parse_kills.parse_entries(
+            [entry(O_PRESSURE, SYSLOG_IDENTIFIER="systemd-oomd")], attacker_uid=1001)
+        r = recs[0]
+        self.assertEqual(r["killer"], "oomd")
+        self.assertIsNone(r["victim_pid"])
+        self.assertTrue(r["victim_unit_or_cgroup"].startswith("/user.slice/user-1001.slice"))
+        self.assertEqual(r["victim_class"], "attacker")
+
+    def test_swap_kill_llm_unit(self):
+        recs = parse_kills.parse_entries(
+            [entry(O_SWAP_LLM, SYSLOG_IDENTIFIER="systemd-oomd")])
+        r = recs[0]
+        self.assertEqual(r["killer"], "oomd")
+        self.assertEqual(r["victim_unit_or_cgroup"], "/system.slice/starving-llm.service")
+        self.assertEqual(r["victim_class"], "llm")
+
+
+class TestClassificationAndMixed(unittest.TestCase):
+    def test_other_victim(self):
+        self.assertEqual(
+            parse_kills.classify_victim("sshd", "/system.slice/ssh.service", 0, 1001),
+            "other")
+
+    def test_attacker_by_uid_only(self):
+        # Unknown comm but the attacker uid -> attacker.
+        self.assertEqual(
+            parse_kills.classify_victim("python3", "", 1001, 1001), "attacker")
+
+    def test_monitor_by_comm(self):
+        self.assertEqual(parse_kills.classify_victim("starving-mon", "", 998, None),
+                         "monitor")
+
+    def test_mixed_stream_counts_and_timestamp(self):
+        recs = parse_kills.parse_entries([
+            entry(K_CONSTRAINT_HOG), entry(K_KILL_HOG),
+            entry(E_V182_LLM, SYSLOG_IDENTIFIER="earlyoom"),
+            entry(O_SWAP_LLM, SYSLOG_IDENTIFIER="systemd-oomd"),
+        ], attacker_uid=1001)
+        killers = [r["killer"] for r in recs]
+        self.assertEqual(killers, ["kernel", "earlyoom", "oomd"])
+        # Timestamp comes from __REALTIME_TIMESTAMP, is UTC, not parsed from text.
+        self.assertTrue(recs[0]["timestamp"].endswith("+00:00"))
+
+
+if __name__ == "__main__":
+    unittest.main()

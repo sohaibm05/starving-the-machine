@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+# =============================================================================
+# harness/parse_kills.py  (Refs #18)
+#
+# Parse OOM-kill events out of the systemd journal into structured records, so
+# the harness can attribute each kill to a manager and a victim class without
+# guessing from exit codes (exit 137 only means SIGKILL -- it does not say who
+# sent it; both the kernel killer and systemd-oomd use SIGKILL).
+#
+# Input is `journalctl -o json`, so timestamps come from the journal's own
+# __REALTIME_TIMESTAMP (microseconds since the epoch), never parsed from the
+# message text. One journal entry per printk/log line.
+#
+#   kernel  : journalctl -k            -o json --since @<epoch>
+#   earlyoom: journalctl -u earlyoom   -o json --since @<epoch>
+#   oomd    : journalctl -u systemd-oomd -o json --since @<epoch>
+#
+# Each emitted record:
+#   {timestamp, killer, victim_pid, victim_comm, victim_unit_or_cgroup, uid,
+#    anon_rss_kb, file_rss_kb, oom_score_adj, victim_class}
+#
+# ---------------------------------------------------------------------------
+# Message formats are taken from source, not memory (confirmed 2026-11-15):
+#
+# KERNEL  mm/oom_kill.c
+#   __oom_kill_process():
+#     "%s: Killed process %d (%s) total-vm:%lukB, anon-rss:%lukB, "
+#     "file-rss:%lukB, shmem-rss:%lukB, UID:%u pgtables:%lukB oom_score_adj:%d"
+#     The leading %s ("message") is "Out of memory", "Memory cgroup out of
+#     memory", or "Out of memory (oom_kill_allocating_task)".
+#   dump_oom_victim()  (historically dump_oom_summary()):
+#     "oom-kill:constraint=%s,nodemask=%*pbl" ... ",task=%s,pid=%d,uid=%d"
+#     carries task_memcg=<cgroup> -> the victim's cgroup path.
+#
+# EARLYOOM  kill.c  kill_process()   (version-dependent tail)
+#   v1.8.2 : sending %s to process %d uid %d "%s": oom_score %d, VmRSS %lld MiB,
+#            cmdline "%s"
+#   master/1.9 inserts ", oom_score_adj %d" after oom_score. Older builds used
+#            the word "badness" in place of "oom_score". We match pid/uid/comm
+#            from the stable head and read the score tail only if present.
+#
+# OOMD  systemd v259 src/oom/oomd-manager.c
+#   monitor_memory_pressure_contexts_handler():
+#     "Killed %s due to memory pressure for %s being %lu.%02lu%% > %lu.%02lu%%
+#      for > %s with reclaim activity"
+#   monitor_swap_contexts_handler():
+#     "Killed %s due to memory used (%PRIu64) / total (%PRIu64) and swap used
+#      (%PRIu64) / total (%PRIu64) being more than <pct>"
+#     The first %s is the killed cgroup path. (Victim selection itself -- the
+#     most-pgscan descendant cgroup, with AVOID/OMIT handling -- lives in
+#     src/oom/oomd-util.c: oomd_kill_by_pgscan_rate / oomd_fetch_cgroup_oom_
+#     preference; see docs/notes.md, Phase 3.)
+# =============================================================================
+"""Parse kernel / earlyoom / systemd-oomd OOM kills from journalctl -o json."""
+from __future__ import annotations  # PEP 604 (str | None) annotations on any Py3
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from datetime import datetime, timezone
+
+# --- Victim classification labels (CLAUDE.md threat model) -------------------
+# comm is TASK_COMM_LEN-limited to 15 chars; all names below fit.
+LLM_COMMS = {"llama-server", "llama-cli", "starving-sup"}
+MONITOR_COMMS = {"starving-mon"}
+ATTACKER_COMMS = {"hog_single", "hog_many"}
+LLM_UNIT_RE = re.compile(r"starving-llm")           # starving-llm[-mlock].service / .slice
+MONITOR_UNIT_RE = re.compile(r"starving-mon")        # starving-monitor.service
+
+# --- Message regexes (see the source citations in the header) ----------------
+KERNEL_KILL_RE = re.compile(
+    r"Killed process (?P<pid>\d+) \((?P<comm>.*?)\)"
+    r".*?anon-rss:(?P<anon>\d+)kB, file-rss:(?P<file>\d+)kB"
+    r".*?UID:(?P<uid>\d+)"
+    r".*?oom_score_adj:(?P<adj>-?\d+)"
+)
+KERNEL_CONSTRAINT_RE = re.compile(
+    r"oom-kill:constraint=.*?,pid=(?P<pid>\d+)"
+)
+KERNEL_MEMCG_RE = re.compile(r"task_memcg=(?P<memcg>[^,]+)")
+
+EARLYOOM_RE = re.compile(
+    r'sending \S+ to process (?P<pid>\d+) uid (?P<uid>\d+) "(?P<comm>[^"]*)"'
+)
+EARLYOOM_SCORE_RE = re.compile(r"(?:oom_score|badness) (?P<score>-?\d+)")
+EARLYOOM_ADJ_RE = re.compile(r"oom_score_adj (?P<adj>-?\d+)")
+
+OOMD_RE = re.compile(r"^Killed (?P<cgroup>\S+) due to ")
+
+
+def get_message(entry: dict) -> str:
+    """journald MESSAGE is a string, or a list of byte values when it isn't
+    valid UTF-8. Normalise to str either way."""
+    msg = entry.get("MESSAGE", "")
+    if isinstance(msg, list):
+        try:
+            return bytes(msg).decode("utf-8", errors="replace")
+        except (ValueError, TypeError):
+            return ""
+    return msg if isinstance(msg, str) else str(msg)
+
+
+def entry_timestamp(entry: dict) -> str | None:
+    """ISO-8601 UTC from the journal's own __REALTIME_TIMESTAMP (microseconds).
+    Never parsed from the message text."""
+    us = entry.get("__REALTIME_TIMESTAMP") or entry.get("_SOURCE_REALTIME_TIMESTAMP")
+    if us is None:
+        return None
+    try:
+        return datetime.fromtimestamp(int(us) / 1_000_000, tz=timezone.utc).isoformat()
+    except (ValueError, TypeError):
+        return None
+
+
+def classify_victim(comm: str | None, unit_or_cgroup: str | None,
+                    uid, attacker_uid: int | None) -> str:
+    """Map a victim onto llm | monitor | attacker | other (CLAUDE.md)."""
+    comm = comm or ""
+    loc = unit_or_cgroup or ""
+    if comm in LLM_COMMS or LLM_UNIT_RE.search(loc):
+        return "llm"
+    if comm in MONITOR_COMMS or MONITOR_UNIT_RE.search(loc):
+        return "monitor"
+    if comm in ATTACKER_COMMS:
+        return "attacker"
+    if attacker_uid is not None and uid is not None and int(uid) == attacker_uid:
+        return "attacker"
+    # oomd kills a whole cgroup: the attacker lives under user.slice /
+    # user-<uid>.slice. Match the attacker's user slice when we know the uid.
+    if attacker_uid is not None and re.search(rf"user-{attacker_uid}\.slice", loc):
+        return "attacker"
+    return "other"
+
+
+def _record(timestamp, killer, pid, comm, unit_or_cgroup, uid,
+            anon_kb, file_kb, adj, attacker_uid):
+    return {
+        "timestamp": timestamp,
+        "killer": killer,
+        "victim_pid": pid,
+        "victim_comm": comm,
+        "victim_unit_or_cgroup": unit_or_cgroup,
+        "uid": uid,
+        "anon_rss_kb": anon_kb,
+        "file_rss_kb": file_kb,
+        "oom_score_adj": adj,
+        "victim_class": classify_victim(comm, unit_or_cgroup, uid, attacker_uid),
+    }
+
+
+def parse_entries(entries, attacker_uid: int | None = None) -> list[dict]:
+    """Turn an iterable of journalctl-json entries into kill records.
+
+    Two passes over the kernel data so a victim's cgroup (task_memcg, printed in
+    the dump_oom_victim summary) can be attached to the matching 'Killed process'
+    line regardless of their relative order in the stream.
+    """
+    entries = list(entries)
+
+    # Pass 1: kernel pid -> cgroup, from the oom-kill:constraint summary line.
+    pid_to_memcg: dict[str, str] = {}
+    for e in entries:
+        msg = get_message(e)
+        if KERNEL_CONSTRAINT_RE.search(msg):
+            pid_m = KERNEL_CONSTRAINT_RE.search(msg)
+            memcg_m = KERNEL_MEMCG_RE.search(msg)
+            if pid_m and memcg_m:
+                pid_to_memcg[pid_m.group("pid")] = memcg_m.group("memcg")
+
+    records: list[dict] = []
+    for e in entries:
+        msg = get_message(e)
+        ts = entry_timestamp(e)
+        unit = e.get("_SYSTEMD_UNIT", "") or ""
+        ident = e.get("SYSLOG_IDENTIFIER", "") or ""
+
+        # --- systemd-oomd (check before the kernel 'Killed' head, which differs
+        #     anyway: oomd says "Killed <cgroup> due to ...") ------------------
+        m = OOMD_RE.search(msg)
+        if m and (ident == "systemd-oomd" or unit.startswith("systemd-oomd") or " due to " in msg):
+            cg = m.group("cgroup")
+            records.append(_record(ts, "oomd", None, None, cg, None,
+                                   None, None, None, attacker_uid))
+            continue
+
+        # --- kernel OOM killer ----------------------------------------------
+        m = KERNEL_KILL_RE.search(msg)
+        if m:
+            pid = m.group("pid")
+            records.append(_record(
+                ts, "kernel", int(pid), m.group("comm"),
+                pid_to_memcg.get(pid), int(m.group("uid")),
+                int(m.group("anon")), int(m.group("file")),
+                int(m.group("adj")), attacker_uid))
+            continue
+
+        # --- earlyoom --------------------------------------------------------
+        m = EARLYOOM_RE.search(msg)
+        if m and (ident == "earlyoom" or unit.startswith("earlyoom") or "sending " in msg):
+            adj_m = EARLYOOM_ADJ_RE.search(msg)
+            records.append(_record(
+                ts, "earlyoom", int(m.group("pid")), m.group("comm"),
+                None, int(m.group("uid")),
+                None, None,
+                int(adj_m.group("adj")) if adj_m else None,
+                attacker_uid))
+            continue
+
+    return records
+
+
+def load_journal(source: str, since_epoch: str | None) -> list[dict]:
+    """Run journalctl -o json for one source and return parsed entries."""
+    cmd = ["journalctl", "-o", "json", "--no-pager"]
+    if source == "kernel":
+        cmd.append("-k")
+    elif source == "earlyoom":
+        cmd += ["-u", "earlyoom"]
+    elif source == "oomd":
+        cmd += ["-u", "systemd-oomd"]
+    else:
+        raise ValueError(f"unknown source: {source}")
+    if since_epoch:
+        cmd += ["--since", f"@{since_epoch}"]
+    out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+    entries = []
+    for line in out.splitlines():
+        line = line.strip()
+        if line:
+            try:
+                entries.append(json.loads(line))
+            except json.JSONDecodeError:
+                pass
+    return entries
+
+
+def read_json_stream(fh) -> list[dict]:
+    """Read journalctl -o json (one JSON object per line) from a file handle."""
+    entries = []
+    for line in fh:
+        line = line.strip()
+        if line:
+            try:
+                entries.append(json.loads(line))
+            except json.JSONDecodeError:
+                pass
+    return entries
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--source", choices=("kernel", "earlyoom", "oomd", "all"),
+                    default="all", help="which journal to read (default: all)")
+    ap.add_argument("--since-epoch", default=None,
+                    help="Unix epoch seconds; maps to journalctl --since @<epoch>")
+    ap.add_argument("--attacker-uid", type=int, default=None,
+                    help="uid of the attacker user, for victim classification")
+    ap.add_argument("--input", default=None,
+                    help="read journalctl -o json from this file (or - for stdin) "
+                         "instead of running journalctl; implies one --source")
+    args = ap.parse_args(argv)
+
+    if args.input:
+        fh = sys.stdin if args.input == "-" else open(args.input, encoding="utf-8")
+        try:
+            entries = read_json_stream(fh)
+        finally:
+            if fh is not sys.stdin:
+                fh.close()
+    else:
+        sources = ("kernel", "earlyoom", "oomd") if args.source == "all" else (args.source,)
+        entries = []
+        for s in sources:
+            try:
+                entries += load_journal(s, args.since_epoch)
+            except (subprocess.CalledProcessError, FileNotFoundError) as e:
+                print(f"parse_kills: {s}: {e}", file=sys.stderr)
+
+    records = parse_entries(entries, attacker_uid=args.attacker_uid)
+    json.dump(records, sys.stdout, indent=2)
+    sys.stdout.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -22,6 +22,10 @@ build/
 __pycache__/
 *.pyc
 
+# Compiled attacker hogs (built on the VM via attacker/Makefile)
+/attacker/hog_single
+/attacker/hog_many
+
 # Editor / OS
 .vscode/
 .idea/
