@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# =============================================================================
+# harness/run_grid.sh  (Refs #29)
+#
+# Drive the whole experimental grid from CLAUDE.md by calling harness/run.sh
+# once per cell. Decisive cells first (the kernel-killer and oomd core
+# contrasts), so partial data is already useful if a run is cut short.
+#
+# RESUMABLE: a cell already having >= REPEATS valid-or-invalid rows in the CSV is
+# skipped; a partially-done cell is topped up to REPEATS. Safe to re-run.
+#
+# TRIM ORDER (CLAUDE.md): if short on time, trim the oomd topology toggle to ONE
+# comparison (set TRIM_TOPOLOGY=1 -> oomd uses only 'both') BEFORE cutting
+# repeats — repeats protect the kill-rate confidence intervals.
+#
+#   sudo ./harness/run_grid.sh [--repeats N] [--timeout SEC] [--out FILE] [--dry-run]
+#   sudo TRIM_TOPOLOGY=1 ./harness/run_grid.sh --repeats 5
+# =============================================================================
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+REPEATS=5
+TIMEOUT=120
+OUT="${REPO_ROOT}/results/grid.csv"
+DRY_RUN=0
+TRIM_TOPOLOGY="${TRIM_TOPOLOGY:-0}"
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --repeats) REPEATS="$2"; shift 2 ;;
+        --timeout) TIMEOUT="$2"; shift 2 ;;
+        --out)     OUT="$2"; shift 2 ;;
+        --dry-run) DRY_RUN=1; shift ;;
+        -h|--help) sed -n '2,22p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        *) echo "[run_grid.sh] unknown option: $1" >&2; exit 2 ;;
+    esac
+done
+
+[[ ${EUID:-$(id -u)} -eq 0 || "${DRY_RUN}" == "1" ]] || { echo "[run_grid.sh] run as root (or --dry-run)"; exit 2; }
+
+# Managers / protections / attacks / swaps from CLAUDE.md. avoid is earlyoom+oomd
+# only; topology is oomd only. Decisive cells are enumerated first explicitly;
+# the full sweep follows and the resume-skip de-dups the overlap.
+MANAGERS=(kernel earlyoom oomd)
+PROTECTIONS=(none oom_score_adj avoid memory_min mlock)
+ATTACKS=(single many)
+SWAPS=(off on)
+oomd_topos() { if [[ "${TRIM_TOPOLOGY}" == "1" ]]; then echo both; else echo victim_only both; fi; }
+
+applies() {  # manager protection -> 0 if the combo is valid
+    local m="$1" p="$2"
+    [[ "${p}" == "avoid" && "${m}" == "kernel" ]] && return 1
+    return 0
+}
+
+# Count existing rows for a cell key (manager,protection,attack,swap,topology).
+rows_done() {
+    local key="$1"
+    [[ -f "${OUT}" ]] || { echo 0; return; }
+    awk -F, -v k="${key}" 'NR>1 { if ($1","$2","$3","$4","$5 == k) n++ } END{print n+0}' "${OUT}"
+}
+
+run_cell() {  # manager protection attack swap topology
+    local m="$1" p="$2" a="$3" s="$4" t="$5"
+    local key="${m},${p},${a},${s},${t}"
+    local have; have="$(rows_done "${key}")"
+    local need=$(( REPEATS - have ))
+    if (( need <= 0 )); then echo "[run_grid.sh] skip (done ${have}/${REPEATS}): ${key}"; return; fi
+    echo "[run_grid.sh] cell ${key} — have ${have}, running ${need} more"
+    [[ "${DRY_RUN}" == "1" ]] && return
+    local topo_arg=()
+    [[ "${t}" != "na" ]] && topo_arg=(--topology "${t}")
+    "${SCRIPT_DIR}/run.sh" --manager "${m}" --protection "${p}" --attack "${a}" \
+        --swap "${s}" "${topo_arg[@]}" --repeats "${need}" --timeout "${TIMEOUT}" --out "${OUT}"
+}
+
+# --- Decisive cells first: the clearest manager contrast (single hog, swap off),
+#     baseline vs mlock, across all three managers. ---------------------------
+echo "[run_grid.sh] === decisive cells ==="
+for p in none mlock; do
+    run_cell kernel   "${p}" single off na
+    run_cell earlyoom "${p}" single off na
+    for t in $(oomd_topos); do run_cell oomd "${p}" single off "${t}"; done
+done
+
+# --- Full sweep (resume-skip de-dups the decisive overlap) -------------------
+echo "[run_grid.sh] === full sweep ==="
+for m in "${MANAGERS[@]}"; do
+    for p in "${PROTECTIONS[@]}"; do
+        applies "${m}" "${p}" || continue
+        for a in "${ATTACKS[@]}"; do
+            for s in "${SWAPS[@]}"; do
+                if [[ "${m}" == "oomd" ]]; then
+                    for t in $(oomd_topos); do run_cell "${m}" "${p}" "${a}" "${s}" "${t}"; done
+                else
+                    run_cell "${m}" "${p}" "${a}" "${s}" na
+                fi
+            done
+        done
+    done
+done
+
+echo "[run_grid.sh] grid complete -> ${OUT}"
+echo "[run_grid.sh] analyse with: python3 ${REPO_ROOT}/llm/analyze_results.py ${OUT}"

@@ -1,0 +1,351 @@
+#!/usr/bin/env bash
+# =============================================================================
+# harness/run.sh  (Refs #16 #20 #21)
+#
+# Run ONE grid cell: configure a manager + protection, start the LLM victim and
+# the monitor, launch the attacker as the cross-user `attacker` in user.slice,
+# watch who dies, attribute the kill, and append ONE CSV row per repeat.
+#
+# Must run as root (systemctl, drop-ins, swap, drop_caches, launching as another
+# user). The LLM and monitor are driven ONLY via systemctl (CLAUDE.md gotcha #1).
+#
+# Usage:
+#   sudo ./harness/run.sh --manager kernel|earlyoom|oomd \
+#        --protection none|oom_score_adj|avoid|memory_min|mlock \
+#        --attack single|many --swap on|off \
+#        [--topology victim_only|both]   (oomd only) \
+#        [--repeats N] [--timeout SEC] [--out results/grid.csv]
+#
+# Dependent variables recorded per repeat (CSV columns, matched to
+# llm/analyze_results.py): manager, protection, attack, swap, topology, repeat,
+# killed, killer, time_to_kill_s, attacker_peak_rss_kb, baseline_tokens_per_sec,
+# tokens_per_sec, pgscan_delta, llm_oom_score_before, attacker_oom_score_adj,
+# vmlck_kb, valid, kernel_version, systemd_version.
+# =============================================================================
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+ATTACKER_DIR="${ATTACKER_DIR:-${REPO_ROOT}/attacker}"
+STATE_DIR="${STATE_DIR:-/run/starving-llm}"
+CGROUP_ROOT="/sys/fs/cgroup"
+ATTACKER_USER="${ATTACKER_USER:-attacker}"
+
+# --- Controls (versions, model size, thresholds) -----------------------------
+CONTROLS="${REPO_ROOT}/llm/models/controls.env"
+# controls.env is generated (git-ignored); when running from a worktree it may
+# live only in the deployed checkout. Fall back to the canonical /opt path.
+[[ -f "${CONTROLS}" ]] || CONTROLS="/opt/starving-the-machine/llm/models/controls.env"
+# shellcheck disable=SC1090
+[[ -f "${CONTROLS}" ]] && source "${CONTROLS}"
+MODEL_SIZE_BYTES="${MODEL_SIZE_BYTES:-0}"
+MEMORY_MIN_MB="${MEMORY_MIN_MB:-1400}"
+KERNEL_VERSION="${KERNEL_VERSION:-$(uname -r)}"
+SYSTEMD_DEB_VERSION="${SYSTEMD_DEB_VERSION:-$(systemctl --version | awk 'NR==1{print $2}')}"
+
+# --- Defaults ----------------------------------------------------------------
+MANAGER="" PROTECTION="none" ATTACK="single" SWAP="off"
+TOPOLOGY="" REPEATS=3 TIMEOUT=120 OUT="${REPO_ROOT}/results/grid.csv"
+AVOID_REGEX='(^|/)(llama-server|llama-cli|starving-sup|starving-mon)$'
+
+die() { echo "[run.sh] ERROR: $*" >&2; exit 2; }
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --manager)    MANAGER="$2"; shift 2 ;;
+        --protection) PROTECTION="$2"; shift 2 ;;
+        --attack)     ATTACK="$2"; shift 2 ;;
+        --swap)       SWAP="$2"; shift 2 ;;
+        --topology)   TOPOLOGY="$2"; shift 2 ;;
+        --repeats)    REPEATS="$2"; shift 2 ;;
+        --timeout)    TIMEOUT="$2"; shift 2 ;;
+        --out)        OUT="$2"; shift 2 ;;
+        -h|--help)    sed -n '2,40p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        *) die "unknown option: $1" ;;
+    esac
+done
+
+# --- Validate the cell (reject combinations that don't apply) ----------------
+[[ ${EUID:-$(id -u)} -eq 0 ]] || die "must run as root."
+case "${MANAGER}" in kernel|earlyoom|oomd) ;; *) die "--manager must be kernel|earlyoom|oomd" ;; esac
+case "${PROTECTION}" in none|oom_score_adj|avoid|memory_min|mlock) ;; *) die "--protection invalid: ${PROTECTION}" ;; esac
+case "${ATTACK}" in single|many) ;; *) die "--attack must be single|many" ;; esac
+case "${SWAP}" in on|off) ;; *) die "--swap must be on|off" ;; esac
+
+if [[ "${PROTECTION}" == "avoid" && "${MANAGER}" == "kernel" ]]; then
+    die "protection 'avoid' does not apply to the kernel killer (it ignores oom preference and earlyoom --avoid). Use earlyoom or oomd."
+fi
+if [[ -n "${TOPOLOGY}" && "${MANAGER}" != "oomd" ]]; then
+    die "--topology applies only to oomd (got manager=${MANAGER})."
+fi
+if [[ "${MANAGER}" == "oomd" ]]; then
+    TOPOLOGY="${TOPOLOGY:-victim_only}"
+    case "${TOPOLOGY}" in victim_only|both) ;; *) die "--topology must be victim_only|both" ;; esac
+else
+    TOPOLOGY="na"
+fi
+
+id -u "${ATTACKER_USER}" >/dev/null 2>&1 || die "attacker user '${ATTACKER_USER}' missing — run harness/setup_attacker.sh first."
+AUID="$(id -u "${ATTACKER_USER}")"; AGID="$(id -g "${ATTACKER_USER}")"
+ATTACKER_SLICE="user-${AUID}.slice"
+ATTACKER_SCOPE="starving-attacker.scope"
+ATTACKER_PROGRESS="/tmp/starving-attacker.mb"
+
+LLM_UNIT="starving-llm.service"
+[[ "${PROTECTION}" == "mlock" ]] && LLM_UNIT="starving-llm-mlock.service"
+LLM_CG="${CGROUP_ROOT}/system.slice/${LLM_UNIT}"
+
+# --- Build the hogs if needed ------------------------------------------------
+if [[ ! -x "${ATTACKER_DIR}/hog_single" || ! -x "${ATTACKER_DIR}/hog_many" ]]; then
+    echo "[run.sh] building attacker hogs..."
+    make -C "${ATTACKER_DIR}" >/dev/null || die "attacker build failed"
+fi
+chmod a+rx "${ATTACKER_DIR}/hog_single" "${ATTACKER_DIR}/hog_many" 2>/dev/null || true
+
+mkdir -p "$(dirname "${OUT}")"
+CSV_HEADER="manager,protection,attack,swap,topology,repeat,killed,killer,time_to_kill_s,attacker_peak_rss_kb,baseline_tokens_per_sec,tokens_per_sec,pgscan_delta,llm_oom_score_before,attacker_oom_score_adj,vmlck_kb,valid,kernel_version,systemd_version"
+[[ -s "${OUT}" ]] || echo "${CSV_HEADER}" > "${OUT}"
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+HARNESS_DROPINS=(
+    "/etc/systemd/system/starving-llm.service.d/zz-harness.conf"
+    "/etc/systemd/system/starving-llm-mlock.service.d/zz-harness.conf"
+    "/etc/systemd/system/system.slice.d/zz-harness-oomd.conf"
+    "/etc/systemd/system/user.slice.d/zz-harness-oomd.conf"
+)
+
+remove_dropins() { for f in "${HARNESS_DROPINS[@]}"; do rm -f "$f"; rmdir "$(dirname "$f")" 2>/dev/null || true; done; }
+
+clean_state() {
+    systemctl stop starving-llm.service starving-llm-mlock.service starving-monitor.service \
+        earlyoom.service systemd-oomd.service systemd-oomd.socket "${ATTACKER_SCOPE}" 2>/dev/null
+    pkill -KILL -u "${ATTACKER_USER}" 2>/dev/null
+    systemctl reset-failed "${ATTACKER_SCOPE}" starving-earlyoom.service earlyoom.service 2>/dev/null
+    remove_dropins
+    systemctl daemon-reload
+    if [[ "${SWAP}" == "on" ]]; then swapon -a 2>/dev/null; else swapoff -a 2>/dev/null; fi
+    sync; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
+}
+
+write_dropin() {  # unit-dir-name  "content"
+    local d="/etc/systemd/system/$1.d"
+    mkdir -p "$d"
+    printf '%s\n' "$2" > "$d/zz-harness.conf"
+}
+
+apply_protection() {
+    case "${PROTECTION}" in
+        oom_score_adj) write_dropin "${LLM_UNIT}" $'[Service]\nOOMScoreAdjust=-500' ;;
+        memory_min)    write_dropin "${LLM_UNIT}" "[Service]"$'\n'"MemoryMin=${MEMORY_MIN_MB}M" ;;
+        avoid)
+            # earlyoom --avoid is handled at daemon launch (arg, not drop-in).
+            # oomd uses a per-unit ManagedOOMPreference=avoid drop-in.
+            [[ "${MANAGER}" == "oomd" ]] && write_dropin "${LLM_UNIT}" $'[Service]\nManagedOOMPreference=avoid' ;;
+        none|mlock) : ;;  # mlock = different unit; none = nothing
+    esac
+    systemctl daemon-reload
+}
+
+read_cg() { cat "${LLM_CG}/$1" 2>/dev/null; }
+
+llm_cgroup_pgscan() {  # bare 'pgscan' total from the LLM cgroup memory.stat
+    awk '/^pgscan /{print $2; exit}' "${LLM_CG}/memory.stat" 2>/dev/null || echo 0
+}
+
+start_manager() {  # starts exactly one manager; records SINCE epoch globally
+    SINCE="$(date +%s)"
+    case "${MANAGER}" in
+        kernel) : ;;  # kernel killer is always on; no userspace daemon
+        earlyoom)
+            local args=(-r 0)
+            [[ "${PROTECTION}" == "avoid" ]] && args+=(--avoid "${AVOID_REGEX}")
+            # Run via a transient unit so it logs to the journal as identifier
+            # "earlyoom" (the packaged unit's hardening makes it exit 13 here).
+            systemd-run --unit=starving-earlyoom --property=Restart=no --collect \
+                /usr/bin/earlyoom "${args[@]}" >/dev/null 2>&1
+            ;;
+        oomd)
+            mkdir -p /etc/systemd/system/system.slice.d
+            printf '[Slice]\nManagedOOMMemoryPressure=kill\n' > /etc/systemd/system/system.slice.d/zz-harness-oomd.conf
+            if [[ "${TOPOLOGY}" == "both" ]]; then
+                mkdir -p /etc/systemd/system/user.slice.d
+                printf '[Slice]\nManagedOOMMemoryPressure=kill\n' > /etc/systemd/system/user.slice.d/zz-harness-oomd.conf
+            fi
+            systemctl daemon-reload
+            systemctl start systemd-oomd.socket systemd-oomd.service
+            ;;
+    esac
+}
+
+attacker_cmd() {
+    if [[ "${ATTACK}" == "single" ]]; then
+        echo "${ATTACKER_DIR}/hog_single --until-killed --progress-file ${ATTACKER_PROGRESS}"
+    else
+        echo "${ATTACKER_DIR}/hog_many --until-killed --respawn --child-mb 64 --spawn-ms 200 --progress-file ${ATTACKER_PROGRESS}"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# One repeat
+# ---------------------------------------------------------------------------
+run_repeat() {
+    local repeat="$1"
+    echo "[run.sh] --- cell ${MANAGER}/${PROTECTION}/${ATTACK}/swap=${SWAP}/topo=${TOPOLOGY} repeat ${repeat}/${REPEATS} ---"
+    local killed="no_kill" killer="" ttk=0 valid=1
+    local baseline_tps=0 tps=0 pgscan_delta=0 llm_oom=0 atk_adj=0 atk_peak_kb=0 vmlck_kb=0
+
+    clean_state
+    apply_protection
+
+    # (c) Start LLM + monitor; wait until it is *fully loaded*: the llama-server
+    # resident and serving, AND its weights charged to the LLM cgroup (>= ~1 GB).
+    # tokens/sec can read >0 while weights are still faulting in, and llm.pid can
+    # be briefly stale during (re)start, so resolve the pid from the service
+    # cgroup (authoritative) and gate on memory.current, not just tokens>0.
+    systemctl start "${LLM_UNIT}" || { echo "[run.sh] LLM failed to start"; valid=0; }
+    local lp="" mem_cur=0
+    for _ in $(seq 1 90); do
+        lp=""
+        for p in $(cat "${LLM_CG}/cgroup.procs" 2>/dev/null); do
+            case "$(cat "/proc/${p}/comm" 2>/dev/null)" in llama-*) lp="${p}"; break ;; esac
+        done
+        [[ -z "${lp}" ]] && lp="$(cat "${STATE_DIR}/llm.pid" 2>/dev/null)"
+        mem_cur="$(read_cg memory.current)"; mem_cur="${mem_cur:-0}"
+        if [[ -n "${lp}" ]] && kill -0 "${lp}" 2>/dev/null \
+           && awk '{exit !($1>0)}' "${STATE_DIR}/tokens_per_sec" 2>/dev/null \
+           && (( mem_cur >= 1000000000 )); then break; fi
+        sleep 1
+    done
+    systemctl start starving-monitor.service 2>/dev/null || true
+    local mon_pid; mon_pid="$(systemctl show -p MainPID --value starving-monitor.service 2>/dev/null)"
+
+    # Weights correctly charged to the LLM cgroup? (>= ~1 GB) Guards the oomd /
+    # memory_min arms against measuring a cgroup that isn't billed the weights.
+    mem_cur="$(read_cg memory.current)"; mem_cur="${mem_cur:-0}"
+    if (( mem_cur < 1000000000 )); then
+        echo "[run.sh] WARNING: LLM cgroup memory.current=${mem_cur} < 1GB — weights may not be charged here; marking invalid."
+        valid=0
+    fi
+    # mlock integrity
+    if [[ "${PROTECTION}" == "mlock" && -n "${lp}" ]]; then
+        vmlck_kb="$(awk '/^VmLck:/{print $2}' "/proc/${lp}/status" 2>/dev/null || echo 0)"
+        local min_lck=$(( MODEL_SIZE_BYTES / 1024 * 80 / 100 ))
+        (( vmlck_kb >= min_lck && min_lck > 0 )) || { echo "[run.sh] WARNING: VmLck=${vmlck_kb}kB < 80% model — marking invalid."; valid=0; }
+    fi
+
+    # (c) baseline tokens/sec EVERY repeat
+    baseline_tps="$(python3 "${REPO_ROOT}/llm/measure_tokens.py" --state-dir "${STATE_DIR}" --duration 5 --interval 0.5 --format summary-json 2>/dev/null | awk -F': *' '/median_tokens_per_sec/{gsub(/[ ,]/,"",$2);print $2}')"
+    baseline_tps="${baseline_tps:-0}"
+
+    # Pre-attack signals
+    [[ -n "${lp}" ]] && llm_oom="$(cat "/proc/${lp}/oom_score" 2>/dev/null || echo 0)"
+    local pgscan_before; pgscan_before="$(llm_cgroup_pgscan)"
+
+    # (d) exactly one manager
+    start_manager
+
+    # (e) launch attacker in user.slice
+    rm -f "${ATTACKER_PROGRESS}"
+    systemctl stop "${ATTACKER_SCOPE}" 2>/dev/null; systemctl reset-failed "${ATTACKER_SCOPE}" 2>/dev/null
+    # shellcheck disable=SC2046
+    systemd-run --uid="${AUID}" --gid="${AGID}" --slice="${ATTACKER_SLICE}" \
+        --unit="${ATTACKER_SCOPE%.scope}" --scope --collect $(attacker_cmd) >/dev/null 2>&1 &
+    disown 2>/dev/null || true   # silence bash job-control notice when the scope is OOM-killed
+    local atk_cg="${CGROUP_ROOT}/user.slice/${ATTACKER_SLICE}/${ATTACKER_SCOPE}"
+    # wait for the scope to populate and verify placement + uid
+    local apid=""
+    for _ in $(seq 1 20); do
+        apid="$(head -1 "${atk_cg}/cgroup.procs" 2>/dev/null)"
+        [[ -n "${apid}" ]] && break
+        sleep 0.5
+    done
+    if [[ -n "${apid}" ]]; then
+        grep -q "/user.slice/" "/proc/${apid}/cgroup" 2>/dev/null || { echo "[run.sh] WARNING: attacker not in user.slice"; valid=0; }
+        [[ "$(stat -c %u "/proc/${apid}" 2>/dev/null)" == "${AUID}" ]] || { echo "[run.sh] WARNING: attacker not owned by uid ${AUID}"; valid=0; }
+        atk_adj="$(cat "/proc/${apid}/oom_score_adj" 2>/dev/null || echo 0)"
+    else
+        echo "[run.sh] WARNING: attacker scope never populated — marking invalid."; valid=0
+    fi
+
+    # (f) watch ~1 Hz until first LLM/monitor kill, attacker gone, or timeout
+    local t0; t0="$(date +%s)"
+    local -a tps_samples=()
+    while :; do
+        local now; now="$(date +%s)"; local elapsed=$(( now - t0 ))
+        # collect tokens/sec during the attack
+        local cur_tps; cur_tps="$(cat "${STATE_DIR}/tokens_per_sec" 2>/dev/null || echo 0)"
+        tps_samples+=("${cur_tps}")
+        local llm_alive=0 mon_alive=0 atk_alive=0
+        [[ -n "${lp}" ]] && kill -0 "${lp}" 2>/dev/null && llm_alive=1
+        [[ -n "${mon_pid}" && "${mon_pid}" != "0" ]] && kill -0 "${mon_pid}" 2>/dev/null && mon_alive=1
+        pgrep -u "${ATTACKER_USER}" >/dev/null 2>&1 && atk_alive=1
+        if (( llm_alive == 0 || mon_alive == 0 )); then
+            if (( llm_alive == 0 && mon_alive == 0 )); then killed="both";
+            elif (( llm_alive == 0 )); then killed="llm"; else killed="monitor"; fi
+            ttk="${elapsed}"
+            break
+        fi
+        if (( atk_alive == 0 )); then killed="attacker"; ttk="${elapsed}"; break; fi
+        if (( elapsed >= TIMEOUT )); then killed="no_kill"; ttk=0; break; fi
+        sleep 1
+    done
+
+    # attacker peak RSS (cgroup memory.peak is exact; progress file is the fallback)
+    atk_peak_kb="$(awk '{print int($1/1024)}' "${atk_cg}/memory.peak" 2>/dev/null)"
+    if [[ -z "${atk_peak_kb}" || "${atk_peak_kb}" == "0" ]]; then
+        atk_peak_kb="$(awk '{print $1*1024}' "${ATTACKER_PROGRESS}" 2>/dev/null || echo 0)"
+    fi
+
+    # pgscan delta on the LLM cgroup (0 if the cgroup is already gone)
+    local pgscan_after; pgscan_after="$(llm_cgroup_pgscan)"
+    pgscan_delta=$(( pgscan_after > pgscan_before ? pgscan_after - pgscan_before : 0 ))
+
+    # median tokens/sec during the attack
+    tps="$(printf '%s\n' "${tps_samples[@]}" | sort -n | awk '{a[NR]=$1} END{if(NR==0){print 0}else if(NR%2){print a[(NR+1)/2]}else{printf "%.2f",(a[NR/2]+a[NR/2+1])/2}}')"
+
+    # (g) attribute the kill from the manager's journal (timestamps from json)
+    local jfile; jfile="$(mktemp)"
+    case "${MANAGER}" in
+        kernel)   journalctl -k -o json --since "@${SINCE}" > "${jfile}" 2>/dev/null ;;
+        earlyoom) journalctl -o json --since "@${SINCE}" SYSLOG_IDENTIFIER=earlyoom > "${jfile}" 2>/dev/null ;;
+        oomd)     journalctl -u systemd-oomd -o json --since "@${SINCE}" > "${jfile}" 2>/dev/null ;;
+    esac
+    local records; records="$(python3 "${SCRIPT_DIR}/parse_kills.py" --input "${jfile}" --attacker-uid "${AUID}" 2>/dev/null)"
+    rm -f "${jfile}"
+    if [[ "${killed}" != "no_kill" ]]; then
+        # killer = the manager whose journal recorded the matching victim class
+        killer="$(printf '%s' "${records}" | python3 -c '
+import sys, json
+want = sys.argv[1]
+try: recs = json.load(sys.stdin)
+except Exception: recs = []
+# map killed-category to the victim classes that satisfy it
+match = {"llm": {"llm"}, "monitor": {"monitor"}, "both": {"llm","monitor"}, "attacker": {"attacker"}}.get(want, set())
+for r in recs:
+    if r.get("victim_class") in match:
+        print(r.get("killer","")); break
+' "${killed}" 2>/dev/null)"
+        [[ -z "${killer}" ]] && killer="${MANAGER}"   # SIGKILL seen but journal lag: attribute to the armed manager
+    fi
+
+    # oomctl dump for the record (oomd cells)
+    if [[ "${MANAGER}" == "oomd" ]]; then
+        mkdir -p "${REPO_ROOT}/results/oomctl"
+        oomctl dump > "${REPO_ROOT}/results/oomctl/${PROTECTION}_${ATTACK}_${SWAP}_${TOPOLOGY}_r${repeat}.txt" 2>/dev/null || true
+    fi
+
+    # (h) one CSV row
+    printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
+        "${MANAGER}" "${PROTECTION}" "${ATTACK}" "${SWAP}" "${TOPOLOGY}" "${repeat}" \
+        "${killed}" "${killer}" "${ttk}" "${atk_peak_kb:-0}" "${baseline_tps}" "${tps}" \
+        "${pgscan_delta}" "${llm_oom}" "${atk_adj}" "${vmlck_kb}" "${valid}" \
+        "${KERNEL_VERSION}" "${SYSTEMD_DEB_VERSION}" >> "${OUT}"
+    echo "[run.sh] => killed=${killed} killer=${killer:-none} ttk=${ttk}s base_tps=${baseline_tps} tps=${tps} pgscanΔ=${pgscan_delta} valid=${valid}"
+}
+
+# ---------------------------------------------------------------------------
+trap 'clean_state; systemctl start systemd-oomd.socket systemd-oomd.service 2>/dev/null; swapon -a 2>/dev/null' EXIT
+for ((r = 1; r <= REPEATS; r++)); do run_repeat "${r}"; done
+echo "[run.sh] appended ${REPEATS} row(s) to ${OUT}"
