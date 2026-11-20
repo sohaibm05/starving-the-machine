@@ -114,6 +114,7 @@ HARNESS_DROPINS=(
     "/etc/systemd/system/starving-llm-mlock.service.d/zz-harness.conf"
     "/etc/systemd/system/system.slice.d/zz-harness-oomd.conf"
     "/etc/systemd/system/user.slice.d/zz-harness-oomd.conf"
+    "/etc/systemd/system/system.slice.d/zz-harness-memmin.conf"
 )
 
 remove_dropins() { for f in "${HARNESS_DROPINS[@]}"; do rm -f "$f"; rmdir "$(dirname "$f")" 2>/dev/null || true; done; }
@@ -139,7 +140,15 @@ write_dropin() {  # unit-dir-name  "content"
 apply_protection() {
     case "${PROTECTION}" in
         oom_score_adj) write_dropin "${LLM_UNIT}" $'[Service]\nOOMScoreAdjust=-500' ;;
-        memory_min)    write_dropin "${LLM_UNIT}" "[Service]"$'\n'"MemoryMin=${MEMORY_MIN_MB}M" ;;
+        memory_min)
+            # cgroup v2 memory.min is capped by EVERY ancestor's memory.min, and
+            # system.slice defaults to 0 — so setting it only on the service gives
+            # effective min(1400M, 0)=0, a silent no-op. Set it on system.slice too
+            # so the protection actually reaches the LLM. (Runtime assert below.)
+            write_dropin "${LLM_UNIT}" "[Service]"$'\n'"MemoryMin=${MEMORY_MIN_MB}M"
+            mkdir -p /etc/systemd/system/system.slice.d
+            printf '[Slice]\nMemoryMin=%sM\n' "${MEMORY_MIN_MB}" > /etc/systemd/system/system.slice.d/zz-harness-memmin.conf
+            ;;
         avoid)
             # earlyoom --avoid is handled at daemon launch (arg, not drop-in).
             # oomd uses a per-unit ManagedOOMPreference=avoid drop-in.
@@ -155,17 +164,26 @@ llm_cgroup_pgscan() {  # bare 'pgscan' total from the LLM cgroup memory.stat
     awk '/^pgscan /{print $2; exit}' "${LLM_CG}/memory.stat" 2>/dev/null || echo 0
 }
 
-start_manager() {  # starts exactly one manager; records SINCE epoch globally
+start_manager() {  # starts exactly one manager; sets MANAGER_INVALID=1 on failure
     SINCE="$(date +%s)"
+    MANAGER_INVALID=0
     case "${MANAGER}" in
         kernel) : ;;  # kernel killer is always on; no userspace daemon
         earlyoom)
+            local eo; eo="$(command -v earlyoom)" || {
+                echo "[run.sh] WARNING: earlyoom not installed — marking invalid."; MANAGER_INVALID=1; return; }
             local args=(-r 0)
             [[ "${PROTECTION}" == "avoid" ]] && args+=(--avoid "${AVOID_REGEX}")
             # Run via a transient unit so it logs to the journal as identifier
             # "earlyoom" (the packaged unit's hardening makes it exit 13 here).
             systemd-run --unit=starving-earlyoom --property=Restart=no --collect \
-                /usr/bin/earlyoom "${args[@]}" >/dev/null 2>&1
+                "${eo}" "${args[@]}" >/dev/null 2>&1
+            # Assert the daemon actually came up; otherwise the kernel killer would
+            # stand in and its kills get misattributed to earlyoom (H2 needs them
+            # kept apart).
+            sleep 1
+            systemctl is-active --quiet starving-earlyoom.service || {
+                echo "[run.sh] WARNING: earlyoom transient unit not active — marking invalid."; MANAGER_INVALID=1; }
             ;;
         oomd)
             mkdir -p /etc/systemd/system/system.slice.d
@@ -219,8 +237,19 @@ run_repeat() {
            && (( mem_cur >= 1000000000 )); then break; fi
         sleep 1
     done
+    # Monitor is a victim we watch for death. Wait for a real MainPID before the
+    # watch loop: reading it once right after start can return 0/empty (start
+    # failure is swallowed, MainPID not yet published), and the loop would then
+    # see mon_alive=0 on tick 1 and record a bogus killed=monitor,ttk=0. mon_watch
+    # gates monitor-death detection; if it never comes up, the cell is invalid.
     systemctl start starving-monitor.service 2>/dev/null || true
-    local mon_pid; mon_pid="$(systemctl show -p MainPID --value starving-monitor.service 2>/dev/null)"
+    local mon_pid=0 mon_watch=0
+    for _ in $(seq 1 20); do
+        mon_pid="$(systemctl show -p MainPID --value starving-monitor.service 2>/dev/null)"
+        [[ -n "${mon_pid}" && "${mon_pid}" != "0" ]] && kill -0 "${mon_pid}" 2>/dev/null && { mon_watch=1; break; }
+        sleep 0.5
+    done
+    (( mon_watch == 0 )) && { echo "[run.sh] WARNING: monitor did not start — marking invalid."; valid=0; }
 
     # Weights correctly charged to the LLM cgroup? (>= ~1 GB) Guards the oomd /
     # memory_min arms against measuring a cgroup that isn't billed the weights.
@@ -235,6 +264,18 @@ run_repeat() {
         local min_lck=$(( MODEL_SIZE_BYTES / 1024 * 80 / 100 ))
         (( vmlck_kb >= min_lck && min_lck > 0 )) || { echo "[run.sh] WARNING: VmLck=${vmlck_kb}kB < 80% model — marking invalid."; valid=0; }
     fi
+    # memory_min integrity: the LLM service AND its system.slice ancestor must
+    # both carry memory.min, or the effective protection is 0 (silent no-op).
+    if [[ "${PROTECTION}" == "memory_min" ]]; then
+        local want_min=$(( MEMORY_MIN_MB * 1000000 ))   # lenient: MB vs MiB
+        local svc_min sys_min
+        svc_min="$(read_cg memory.min)"; svc_min="${svc_min:-0}"
+        sys_min="$(cat "${CGROUP_ROOT}/system.slice/memory.min" 2>/dev/null || echo 0)"
+        if (( svc_min < want_min || sys_min < want_min )); then
+            echo "[run.sh] WARNING: memory.min not effective (svc=${svc_min} sys=${sys_min}) — marking invalid."
+            valid=0
+        fi
+    fi
 
     # (c) baseline tokens/sec EVERY repeat
     baseline_tps="$(python3 "${REPO_ROOT}/llm/measure_tokens.py" --state-dir "${STATE_DIR}" --duration 5 --interval 0.5 --format summary-json 2>/dev/null | awk -F': *' '/median_tokens_per_sec/{gsub(/[ ,]/,"",$2);print $2}')"
@@ -246,6 +287,7 @@ run_repeat() {
 
     # (d) exactly one manager
     start_manager
+    (( MANAGER_INVALID )) && valid=0
 
     # (e) launch attacker in user.slice
     rm -f "${ATTACKER_PROGRESS}"
@@ -278,9 +320,11 @@ run_repeat() {
         # collect tokens/sec during the attack
         local cur_tps; cur_tps="$(cat "${STATE_DIR}/tokens_per_sec" 2>/dev/null || echo 0)"
         tps_samples+=("${cur_tps}")
-        local llm_alive=0 mon_alive=0 atk_alive=0
+        local llm_alive=0 atk_alive=0 mon_alive=1
         [[ -n "${lp}" ]] && kill -0 "${lp}" 2>/dev/null && llm_alive=1
-        [[ -n "${mon_pid}" && "${mon_pid}" != "0" ]] && kill -0 "${mon_pid}" 2>/dev/null && mon_alive=1
+        # Only treat the monitor as a kill candidate if it was confirmed up; if it
+        # never started (mon_watch=0) leave mon_alive=1 so it can't false-trigger.
+        if (( mon_watch == 1 )); then mon_alive=0; kill -0 "${mon_pid}" 2>/dev/null && mon_alive=1; fi
         # Attacker liveness = the hog's OWN scope cgroup has procs. NOT pgrep -u
         # attacker: enable-linger keeps a `systemd --user` + (sd-pam) owned by the
         # attacker alive, so a uid match would read as "alive" forever and every

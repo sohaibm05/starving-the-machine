@@ -126,7 +126,11 @@ int main(int argc, char **argv) {
     if (!blocks) { perror("malloc"); return 1; }
 
     double last_progress = 0.0;
-    long steps = until_killed ? -1 : target_mb;  /* -1 == unbounded */
+    /* Allocate the requested MB first (if any); --until-killed then keeps growing
+     * past it in the loop below. Only an --until-killed run with no MB given
+     * (target_mb < 0) starts unbounded. This matches the documented
+     * `<MB> [--until-killed]` behaviour: reach MB, then (if asked) grow on. */
+    long steps = (target_mb >= 0) ? target_mb : -1;  /* -1 == unbounded */
 
     /* Allocation phase: 1 MiB at a time, touching each page. */
     for (long i = 0; steps < 0 || i < steps; i++) {

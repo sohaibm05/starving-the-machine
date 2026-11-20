@@ -97,11 +97,35 @@ class TestKernel(unittest.TestCase):
                          "/user.slice/user-1001.slice/session-3.scope")
         self.assertEqual(r["victim_class"], "attacker")
 
-    def test_constraint_line_after_kill_still_attaches(self):
-        # Order independence: summary can appear either side of the kill line.
-        recs = parse_kills.parse_entries([entry(K_KILL_HOG), entry(K_CONSTRAINT_HOG)])
-        self.assertEqual(recs[0]["victim_unit_or_cgroup"],
-                         "/user.slice/user-1001.slice/session-3.scope")
+    def test_kill_without_preceding_constraint_has_no_cgroup(self):
+        # The kernel always prints the constraint line BEFORE the kill; a kill
+        # with no preceding constraint gets no cgroup (never a stale one).
+        recs = parse_kills.parse_entries([entry(K_KILL_HOG)])
+        self.assertIsNone(recs[0]["victim_unit_or_cgroup"])
+
+    def test_pid_reuse_does_not_cross_contaminate(self):
+        # Same pid (100) killed twice in the window: each kill must take the
+        # cgroup from ITS OWN preceding constraint, not a global pid map.
+        c1 = ("oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),global_oom,"
+              "task_memcg=/user.slice/user-1001.slice/a.scope,task=hog_single,pid=100,uid=1001")
+        k1 = ("Out of memory: Killed process 100 (hog_single) total-vm:1kB, anon-rss:1kB, "
+              "file-rss:0kB, shmem-rss:0kB, UID:1001 pgtables:0kB oom_score_adj:0")
+        c2 = ("oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),global_oom,"
+              "task_memcg=/system.slice/starving-llm.service,task=llama-server,pid=100,uid=998")
+        k2 = ("Memory cgroup out of memory: Killed process 100 (llama-server) total-vm:1kB, "
+              "anon-rss:1kB, file-rss:0kB, shmem-rss:0kB, UID:998 pgtables:0kB oom_score_adj:0")
+        recs = parse_kills.parse_entries(
+            [entry(c1), entry(k1), entry(c2), entry(k2)], attacker_uid=1001)
+        self.assertEqual(recs[0]["victim_unit_or_cgroup"], "/user.slice/user-1001.slice/a.scope")
+        self.assertEqual(recs[0]["victim_class"], "attacker")
+        self.assertEqual(recs[1]["victim_unit_or_cgroup"], "/system.slice/starving-llm.service")
+        self.assertEqual(recs[1]["victim_class"], "llm")
+
+    def test_comm_with_parenthesis(self):
+        k = ("Out of memory: Killed process 55 (weird)name) total-vm:1kB, anon-rss:1kB, "
+             "file-rss:0kB, shmem-rss:0kB, UID:0 pgtables:0kB oom_score_adj:0")
+        recs = parse_kills.parse_entries([entry(k)])
+        self.assertEqual(recs[0]["victim_comm"], "weird)name")
 
     def test_memcg_oom_message_prefix_classifies_llm(self):
         recs = parse_kills.parse_entries([entry(K_KILL_LLM)])

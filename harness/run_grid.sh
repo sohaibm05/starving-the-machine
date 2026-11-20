@@ -54,11 +54,14 @@ applies() {  # manager protection -> 0 if the combo is valid
     return 0
 }
 
-# Count existing rows for a cell key (manager,protection,attack,swap,topology).
+# Count existing VALID rows for a cell key (manager,protection,attack,swap,
+# topology). Only valid=1 rows (column 17) count toward the quota — otherwise a
+# cell whose repeats were all invalid (weights uncharged, mlock <80%, memory.min
+# ineffective, earlyoom failed) would be treated as done and never re-run.
 rows_done() {
     local key="$1"
     [[ -f "${OUT}" ]] || { echo 0; return; }
-    awk -F, -v k="${key}" 'NR>1 { if ($1","$2","$3","$4","$5 == k) n++ } END{print n+0}' "${OUT}"
+    awk -F, -v k="${key}" 'NR>1 { if ($1","$2","$3","$4","$5 == k && $17 == 1) n++ } END{print n+0}' "${OUT}"
 }
 
 run_cell() {  # manager protection attack swap topology

@@ -67,8 +67,14 @@ def load_rows(paths: list[Path]) -> list[dict]:
         for f in files:
             with open(f, encoding="utf-8", errors="replace") as fh:
                 for r in csv.DictReader(fh):
-                    if "manager" in r:
-                        rows.append(r)
+                    if "manager" not in r:
+                        continue
+                    # Drop runs the harness marked invalid (weights uncharged,
+                    # mlock <80%, memory.min ineffective, monitor/earlyoom didn't
+                    # start). A missing `valid` column (older CSVs) counts as valid.
+                    if str(r.get("valid", "1")).strip().lower() in ("0", "false", "no", "invalid"):
+                        continue
+                    rows.append(r)
     return rows
 
 

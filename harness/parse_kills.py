@@ -71,7 +71,9 @@ MONITOR_UNIT_RE = re.compile(r"starving-mon")        # starving-monitor.service
 
 # --- Message regexes (see the source citations in the header) ----------------
 KERNEL_KILL_RE = re.compile(
-    r"Killed process (?P<pid>\d+) \((?P<comm>.*?)\)"
+    # Greedy comm up to the LAST ") total-vm:" so a comm containing ')' (comm can
+    # hold arbitrary bytes up to 15 chars) is captured whole, not truncated.
+    r"Killed process (?P<pid>\d+) \((?P<comm>.*)\) total-vm:"
     r".*?anon-rss:(?P<anon>\d+)kB, file-rss:(?P<file>\d+)kB"
     r".*?UID:(?P<uid>\d+)"
     r".*?oom_score_adj:(?P<adj>-?\d+)"
@@ -153,45 +155,43 @@ def _record(timestamp, killer, pid, comm, unit_or_cgroup, uid,
 def parse_entries(entries, attacker_uid: int | None = None) -> list[dict]:
     """Turn an iterable of journalctl-json entries into kill records.
 
-    Two passes over the kernel data so a victim's cgroup (task_memcg, printed in
-    the dump_oom_victim summary) can be attached to the matching 'Killed process'
-    line regardless of their relative order in the stream.
+    Single pass in journal order. The kernel prints the dump_oom_victim summary
+    (``oom-kill:constraint=…,task_memcg=…``) immediately BEFORE the matching
+    ``Killed process`` line, so each kill is paired with the nearest *preceding*
+    constraint line of the same pid, and that pairing is consumed — a reused pid
+    later in the window cannot overwrite an earlier victim's cgroup.
     """
-    entries = list(entries)
-
-    # Pass 1: kernel pid -> cgroup, from the oom-kill:constraint summary line.
-    pid_to_memcg: dict[str, str] = {}
-    for e in entries:
-        msg = get_message(e)
-        if KERNEL_CONSTRAINT_RE.search(msg):
-            pid_m = KERNEL_CONSTRAINT_RE.search(msg)
-            memcg_m = KERNEL_MEMCG_RE.search(msg)
-            if pid_m and memcg_m:
-                pid_to_memcg[pid_m.group("pid")] = memcg_m.group("memcg")
-
     records: list[dict] = []
+    last_constraint: tuple[str, str | None] | None = None  # (pid, cgroup)
+
     for e in entries:
         msg = get_message(e)
         ts = entry_timestamp(e)
         unit = e.get("_SYSTEMD_UNIT", "") or ""
         ident = e.get("SYSLOG_IDENTIFIER", "") or ""
 
-        # --- systemd-oomd (check before the kernel 'Killed' head, which differs
-        #     anyway: oomd says "Killed <cgroup> due to ...") ------------------
+        # --- kernel constraint/summary line: remember for the NEXT kill line --
+        cm = KERNEL_CONSTRAINT_RE.search(msg)
+        if cm:
+            memcg_m = KERNEL_MEMCG_RE.search(msg)
+            last_constraint = (cm.group("pid"), memcg_m.group("memcg") if memcg_m else None)
+            continue
+
+        # --- systemd-oomd (oomd says "Killed <cgroup> due to ...") -----------
         m = OOMD_RE.search(msg)
         if m and (ident == "systemd-oomd" or unit.startswith("systemd-oomd") or " due to " in msg):
-            cg = m.group("cgroup")
-            records.append(_record(ts, "oomd", None, None, cg, None,
+            records.append(_record(ts, "oomd", None, None, m.group("cgroup"), None,
                                    None, None, None, attacker_uid))
             continue
 
-        # --- kernel OOM killer ----------------------------------------------
+        # --- kernel OOM killer: pair with the immediately preceding constraint
         m = KERNEL_KILL_RE.search(msg)
         if m:
             pid = m.group("pid")
+            cg = last_constraint[1] if (last_constraint and last_constraint[0] == pid) else None
+            last_constraint = None  # consume so a later reused pid can't collide
             records.append(_record(
-                ts, "kernel", int(pid), m.group("comm"),
-                pid_to_memcg.get(pid), int(m.group("uid")),
+                ts, "kernel", int(pid), m.group("comm"), cg, int(m.group("uid")),
                 int(m.group("anon")), int(m.group("file")),
                 int(m.group("adj")), attacker_uid))
             continue
