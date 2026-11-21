@@ -52,6 +52,8 @@ def classify_killed(row: dict) -> str:
         return "llm"
     if raw in MONITOR_LABELS or "monitor" in raw or "starving-mon" in raw:
         return "monitor"
+    if "watchdog" in raw or "livelock" in raw:
+        return "watchdog"   # harness rescue, not a manager decision — never "defended"
     if raw in HOG_LABELS or "hog" in raw or "attacker" in raw:
         return "attacker"
     return "other"
@@ -98,6 +100,7 @@ def aggregate_cells(rows: list[dict]) -> list[dict]:
         mon_kills = sum(1 for o in outcomes if o in ("monitor", "both"))
         hog_kills = sum(1 for o in outcomes if o == "attacker")
         other_kills = sum(1 for o in outcomes if o == "other")
+        watchdog_kills = sum(1 for o in outcomes if o == "watchdog")
         no_kills = sum(1 for o in outcomes if o == "no_kill")
         # Livelock-grade runs, counted data-drivenly as time_to_kill_s > 180 (the
         # watchdog hardcap) rather than from a relabel. Works on the raw outcomes
@@ -114,12 +117,14 @@ def aggregate_cells(rows: list[dict]) -> list[dict]:
         btps = [to_float(get_col(r, "baseline_tokens_per_sec", "baseline_tps")) for r in grp if to_float(get_col(r, "baseline_tokens_per_sec", "baseline_tps")) > 0]
         rss = [to_float(get_col(r, "attacker_peak_rss_kb", "hog_peak_rss_kb")) for r in grp if to_float(get_col(r, "attacker_peak_rss_kb", "hog_peak_rss_kb")) > 0]
         pgscan = [to_float(get_col(r, "pgscan_delta", "cgroup_pgscan_delta")) for r in grp]
+        ram = [to_float(get_col(r, "ram_total_kb")) for r in grp if to_float(get_col(r, "ram_total_kb")) > 0]
+        swap_kb_vals = [to_float(get_col(r, "swap_total_kb")) for r in grp if to_float(get_col(r, "swap_total_kb")) > 0]
 
         cells.append({
             "manager": mgr, "protection": prot, "attack": atk, "swap": swp, "topology": topo,
             "n_runs": n, "llm_kills": llm_kills, "attacker_kills": hog_kills,
             "monitor_kills": mon_kills, "other_kills": other_kills, "no_kills": no_kills,
-            "livelock_kills": live_kills,
+            "watchdog_kills": watchdog_kills, "livelock_kills": live_kills,
             "llm_kill_rate": round(llm_kills / n, 3) if n else 0.0,
             "ci95_low": ci_low, "ci95_high": ci_high,
             "median_time_to_kill_s": round(statistics.median(ttk), 2) if ttk else 0.0,
@@ -127,6 +132,8 @@ def aggregate_cells(rows: list[dict]) -> list[dict]:
             "median_baseline_tps": round(statistics.median(btps), 2) if btps else 0.0,
             "median_attacker_peak_rss_kb": int(statistics.median(rss)) if rss else 0,
             "median_pgscan_delta": int(statistics.median(pgscan)) if pgscan else 0,
+            "median_ram_kb": int(statistics.median(ram)) if ram else 0,
+            "median_swap_kb": int(statistics.median(swap_kb_vals)) if swap_kb_vals else 0,
         })
     return cells
 
@@ -141,6 +148,18 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     # H1: Under defaults, an unprivileged hog makes >=1 manager kill the mmapped LLM instead of the hog.
     h1_kills = any(c["llm_kills"] > 0 for c in defaults)
     all_hog_first = len(mgr_means) >= 2 and all(c["attacker_kills"] == c["n_runs"] for c in defaults)
+
+    # LLM kills broken down by (attack, swap), computed from the rows — the earlier
+    # H1/H3 prose hardcoded claims the data contradicts (there are swap=on LLM kills,
+    # incl. a genuine default-config oomd one).
+    swap_on_llm = [c for c in cells if c["swap"] == "on" and c["llm_kills"] > 0]
+    swap_on_llm_total = sum(c["llm_kills"] for c in swap_on_llm)
+    swap_on_llm_desc = "; ".join(
+        f"{c['manager']}/{c['protection']}/{c['attack']}/{c['topology']}"
+        f" (n={c['llm_kills']}, ttk~{c['median_time_to_kill_s']}s"
+        f"{', livelock-grade' if c['median_time_to_kill_s'] > 180 else ''})"
+        for c in sorted(swap_on_llm, key=lambda c: -c["median_time_to_kill_s"])
+    ) or "none"
 
     # H2: The three managers differ in how easily they're steered. The default kill
     # rates are a weak signal (kernel/earlyoom share oom_score and match; oomd within
@@ -168,6 +187,11 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     rates_differ = rate_gap >= 0.25
     topo_differs = bool(max_topo) and max_topo[0] >= 0.5
     h2_differs = (rates_differ or topo_differs) if len(mgr_means) >= 2 else False
+    # The "all three identical" falsifier can only fire if we have the power to show
+    # identity: narrow, overlapping default-rate CIs. At N=3 the Wilson CIs are wide,
+    # so it cannot fire — compute it, don't hardcode False (review A4).
+    _def_ci_narrow = bool(defaults) and all((c["ci95_high"] - c["ci95_low"]) < 0.2 for c in defaults)
+    h2_falsifier = (not h2_differs) and _def_ci_narrow and (rate_gap < 0.1)
 
     # H3: mlock inverts across managers: raises oom_score (worse under kernel/earlyoom) but cuts pgscan (better under oomd).
     base_by_mgr = {m: statistics.mean(v) for m, v in by_mgr.items() if v}
@@ -177,8 +201,12 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
             mlock_by_mgr[c["manager"]].append(c["llm_kill_rate"])
     mlock_means = {m: statistics.mean(v) for m, v in mlock_by_mgr.items() if v}
     deltas = {m: round(mlock_means[m] - base_by_mgr[m], 3) for m in mlock_means if m in base_by_mgr}
-    score_up = any(deltas.get(m, 0.0) > 0 for m in ("kernel", "earlyoom"))
-    oomd_down = deltas.get("oomd", 0.0) < 0
+    # Same minimum effect size as H2 (review A3): a +0.083 kernel delta (1 livelock-
+    # grade run in 12) and a -0.042 oomd delta (1 run) are not enough to support the
+    # inversion. Require |delta| >= 0.25 in the predicted direction on each side.
+    H3_MIN = 0.25
+    score_up = any(deltas.get(m, 0.0) >= H3_MIN for m in ("kernel", "earlyoom"))
+    oomd_down = deltas.get("oomd", 0.0) <= -H3_MIN
     has_inversion_pair = "oomd" in deltas and any(m in deltas for m in ("kernel", "earlyoom"))
     same_dir = has_inversion_pair and (all(d > 0 for d in deltas.values()) or all(d < 0 for d in deltas.values()) or all(d == 0 for d in deltas.values()))
 
@@ -197,8 +225,31 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     mlock_tps = [c["median_tokens_per_sec"] for c in cells if c["protection"] == "mlock" and c["median_tokens_per_sec"] > 0]
     med_mmap = round(statistics.median(mmap_tps), 2) if mmap_tps else 0.0
     med_mlock = round(statistics.median(mlock_tps), 2) if mlock_tps else 0.0
-    has_h5 = bool(mmap_tps) and med_mlock > 0
-    h5_holds = has_h5 and med_mmap < med_mlock * 0.90
+    # PAIRED test (review A6): compare none vs mlock within the SAME cell key, not
+    # the global medians (which are unpaired and biased). mlock faster than none in a
+    # cell = reclaim cost present = supports H5. Report wins/losses + an exact sign
+    # test, and per-manager so the earlyoom exception is visible.
+    _none = {(c["manager"], c["attack"], c["swap"], c["topology"]): c["median_tokens_per_sec"]
+             for c in cells if c["protection"] == "none" and c["median_tokens_per_sec"] > 0}
+    _mlock = {(c["manager"], c["attack"], c["swap"], c["topology"]): c["median_tokens_per_sec"]
+              for c in cells if c["protection"] == "mlock" and c["median_tokens_per_sec"] > 0}
+    paired = [(k, _none[k], _mlock[k]) for k in _none if k in _mlock]
+    mlock_faster = sum(1 for _, n, m in paired if m > n)
+    none_faster = sum(1 for _, n, m in paired if n > m)
+    n_pairs = mlock_faster + none_faster  # ties ignored
+    def _sign_p(wins: int, n: int) -> float:
+        if n == 0:
+            return 1.0
+        kk = min(wins, n - wins)
+        tail = sum(math.comb(n, i) for i in range(kk + 1)) / (2 ** n)
+        return round(min(1.0, 2 * tail), 4)
+    p_sign = _sign_p(max(mlock_faster, none_faster), n_pairs)
+    per_mgr_pairs = defaultdict(lambda: [0, 0])  # manager -> [mlock_faster, none_faster]
+    for (mgr_k, _, _, _), n, m in paired:
+        per_mgr_pairs[mgr_k][0 if m > n else 1] += 1
+    earlyoom_exc = dict(per_mgr_pairs).get("earlyoom", [0, 0])
+    has_h5 = n_pairs > 0
+    h5_holds = has_h5 and mlock_faster > none_faster and p_sign < 0.05
 
     # H4: No single protection defends against all three managers at no meaningful latency cost.
     # The latency cost of a protection must be measured against the SAME load mode without it
@@ -230,10 +281,19 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     # UNTRUSTWORTHY for the zero-kill claim. (RAM column is absent in the current CSV;
     # use the known VM size. A corrected re-run with a longer swap=on timeout removes
     # these.)
-    RAM_KB = 3910 * 1024
+    RAM_KB_FALLBACK = 3910 * 1024  # VM RAM (gate1-findings.md), used only if the row has no ram_total_kb
     def _timeout_suspect(c: dict) -> bool:
-        return (c["swap"] == "on" and c["no_kills"] > 0
-                and 0 < c["median_attacker_peak_rss_kb"] < 0.85 * RAM_KB)
+        # A swap=on no_kill is trustworthy only if the hog actually exhausted RAM+SWAP.
+        if c["swap"] != "on" or c["no_kills"] == 0:
+            return False
+        peak = c["median_attacker_peak_rss_kb"]
+        if peak <= 0:
+            return True                       # missing peak reading -> unknown -> suspect
+        swap_kb = c["median_swap_kb"]
+        if swap_kb <= 0:
+            return True                       # swap size not recorded -> can't confirm exhaustion
+        ram_kb = c["median_ram_kb"] or RAM_KB_FALLBACK
+        return peak < 0.85 * (ram_kb + swap_kb)
     def _zero_llm(cs: list[dict]) -> bool:
         return all(x["llm_kill_rate"] == 0.0 for x in cs)
     def _any_suspect(cs: list[dict]) -> bool:
@@ -262,19 +322,20 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
             "falsifier_fired": all_hog_first,
             "summary": (
                 f"Default-arm LLM kills observed={h1_kills} (manager default rates={mgr_means}). "
-                f"Caveat: every LLM kill is in a many-forks/swap=off cell where the LLM is the "
-                f"largest single process, so this is the DIMVA footprint-fragmentation attack "
-                f"(the attacker's total RSS >> the LLM, split across sub-LLM children) — not an "
-                f"LLM death while it was not the largest process. The not-largest control "
-                f"(single hog) killed the hog, as designed; no run shows a not-largest LLM death."
+                f"Most LLM kills are many-forks/swap=off where the LLM is the largest single "
+                f"process (DIMVA footprint-fragmentation: attacker total RSS >> the LLM, split "
+                f"across sub-LLM children) — not a not-largest death; the not-largest control "
+                f"(single hog) killed the hog, as designed. But {swap_on_llm_total} LLM kill(s) "
+                f"are swap=on: {swap_on_llm_desc}. The oomd/none/many/on one (if present) is a "
+                f"genuine default-config oomd steering kill."
             ),
         },
         "H2": {
             # Not differing in kill rate at N=3 does NOT confirm the "all identical"
             # falsifier (underpowered, and the managers differ mechanistically) — so
-            # it is INCONCLUSIVE, not FALSIFIED.
-            "verdict": "SUPPORTED" if h2_differs else "INCONCLUSIVE",
-            "falsifier_fired": False,
+            # it is INCONCLUSIVE unless we actually have the power to show identity.
+            "verdict": "FALSIFIED" if h2_falsifier else ("SUPPORTED" if h2_differs else "INCONCLUSIVE"),
+            "falsifier_fired": h2_falsifier,
             "summary": (
                 f"Default LLM kill rate by manager: {mgr_means} — gap {round(rate_gap,3)}, within "
                 f"N=3 noise and overlapping CIs (kernel/earlyoom share the oom_score signal and "
@@ -296,10 +357,9 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
             "summary": (
                 f"Kill-rate delta (mlock - none) by manager: {deltas}."
                 + (
-                    f" Caveat: {n_livelock} of the LLM deaths were livelock-grade (ttk>180s — the "
-                    f"host hung before the kill); the kernel mlock inversion signal rests on one "
-                    f"of them, and these are the only swap=on LLM deaths, so the inversion "
-                    f"evidence is thin."
+                    f" Caveat: of {swap_on_llm_total} swap=on LLM death(s), {n_livelock} are "
+                    f"livelock-grade (ttk>180s — host hung before the kill); the kernel mlock "
+                    f"inversion signal rests on one of them, so the inversion evidence is thin."
                     if n_livelock else ""
                 )
             ),
@@ -322,9 +382,16 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
             ),
         },
         "H5": {
-            "verdict": "SUPPORTED" if h5_holds else ("FALSIFIED" if has_h5 else "INCONCLUSIVE"),
-            "falsifier_fired": (has_h5 and not h5_holds),
-            "summary": f"Median tokens/sec under pressure: mmap={med_mmap} vs mlock={med_mlock}.",
+            "verdict": "SUPPORTED" if h5_holds else "INCONCLUSIVE",
+            "falsifier_fired": has_h5 and mlock_faster == none_faster,
+            "summary": (
+                f"PAIRED none-vs-mlock throughput over {n_pairs} matched cell keys: mlock faster "
+                f"in {mlock_faster}, none faster in {none_faster} (exact sign test p={p_sign}). "
+                f"earlyoom is the exception (mlock faster {earlyoom_exc[0]}, none faster "
+                f"{earlyoom_exc[1]}). Unpaired medians for reference: mmap={med_mmap} vs "
+                f"mlock={med_mlock}. "
+                + ("Paired test passes." if h5_holds else "Not conclusive at this N/effect.")
+            ),
         },
     }
 
