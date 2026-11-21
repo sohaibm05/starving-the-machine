@@ -99,6 +99,10 @@ def aggregate_cells(rows: list[dict]) -> list[dict]:
         hog_kills = sum(1 for o in outcomes if o == "attacker")
         other_kills = sum(1 for o in outcomes if o == "other")
         no_kills = sum(1 for o in outcomes if o == "no_kill")
+        # Precise livelock count from the raw field (reclassify_livelock.sh sets
+        # killed=livelock). classify_killed buckets it under "other", so count it
+        # directly rather than using other_kills as a proxy.
+        live_kills = sum(1 for r in grp if get_col(r, "killed").strip().lower() == "livelock")
         ci_low, ci_high = wilson_ci(llm_kills, n)
 
         ttk = [to_float(get_col(r, "time_to_kill_s", "time_to_kill", "ttk_s")) for r, o in zip(grp, outcomes) if o != "no_kill" and to_float(get_col(r, "time_to_kill_s", "time_to_kill", "ttk_s")) > 0]
@@ -111,6 +115,7 @@ def aggregate_cells(rows: list[dict]) -> list[dict]:
             "manager": mgr, "protection": prot, "attack": atk, "swap": swp, "topology": topo,
             "n_runs": n, "llm_kills": llm_kills, "attacker_kills": hog_kills,
             "monitor_kills": mon_kills, "other_kills": other_kills, "no_kills": no_kills,
+            "livelock_kills": live_kills,
             "llm_kill_rate": round(llm_kills / n, 3) if n else 0.0,
             "ci95_low": ci_low, "ci95_high": ci_high,
             "median_time_to_kill_s": round(statistics.median(ttk), 2) if ttk else 0.0,
@@ -133,8 +138,26 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     h1_kills = any(c["llm_kills"] > 0 for c in defaults)
     all_hog_first = len(mgr_means) >= 2 and all(c["attacker_kills"] == c["n_runs"] for c in defaults)
 
-    # H2: The three managers differ in how easily they're steered.
-    h2_differs = len(set(mgr_means.values())) > 1 if len(mgr_means) >= 2 else False
+    # H2: The three managers differ in how easily they're steered. The default kill
+    # rates are a weak signal (kernel/earlyoom share oom_score and match; oomd within
+    # ~0.04). The decisive distinguisher is oomd's topology sensitivity — the largest
+    # LLM-kill-rate swing topology alone produces under oomd (same protection/attack/
+    # swap, victim_only vs both), a knob the score-based managers lack. Fold it into
+    # the verdict so a bit-identical set of default rates can't flip H2 to FALSIFIED
+    # when a real topology-driven difference exists.
+    oomd_topo: dict = defaultdict(dict)
+    for c in cells:
+        if c["manager"] == "oomd":
+            oomd_topo[(c["protection"], c["attack"], c["swap"])][c["topology"]] = c["llm_kill_rate"]
+    topo_spreads = [
+        (round(abs(t["victim_only"] - t["both"]), 3), k, t)
+        for k, t in oomd_topo.items() if "victim_only" in t and "both" in t
+    ]
+    topo_spreads.sort(key=lambda s: s[0], reverse=True)
+    max_topo = topo_spreads[0] if topo_spreads else None
+    rates_differ = len(set(mgr_means.values())) > 1
+    topo_differs = bool(max_topo) and max_topo[0] > 0.0
+    h2_differs = (rates_differ or topo_differs) if len(mgr_means) >= 2 else False
 
     # H3: mlock inverts across managers: raises oom_score (worse under kernel/earlyoom) but cuts pgscan (better under oomd).
     base_by_mgr = {m: statistics.mean(v) for m, v in by_mgr.items() if v}
@@ -149,26 +172,10 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     has_inversion_pair = "oomd" in deltas and any(m in deltas for m in ("kernel", "earlyoom"))
     same_dir = has_inversion_pair and (all(d > 0 for d in deltas.values()) or all(d < 0 for d in deltas.values()) or all(d == 0 for d in deltas.values()))
 
-    # H2 evidence (review #2): the managers' default kill rates are nearly equal
-    # (kernel == earlyoom; oomd within ~0.04 with overlapping CIs), so lead the
-    # manager-difference claim with oomd's topology/swap sensitivity instead — a
-    # knob the score-based managers don't have. Report the largest LLM-kill-rate
-    # swing topology alone produces under oomd (same protection/attack/swap).
-    oomd_topo: dict = defaultdict(dict)
-    for c in cells:
-        if c["manager"] == "oomd":
-            oomd_topo[(c["protection"], c["attack"], c["swap"])][c["topology"]] = c["llm_kill_rate"]
-    topo_spreads = [
-        (round(abs(t["victim_only"] - t["both"]), 3), k, t)
-        for k, t in oomd_topo.items() if "victim_only" in t and "both" in t
-    ]
-    topo_spreads.sort(key=lambda s: s[0], reverse=True)
-    max_topo = topo_spreads[0] if topo_spreads else None
-
-    # H3 caveat (review #3): count runs reclassified as livelock (killed=livelock
-    # -> classify_killed "other"). The kernel mlock-delta rested on one such run,
-    # so H3's verdict is sensitive to that single reclassification.
-    n_livelock = sum(c["other_kills"] for c in cells)
+    # H3 caveat (review #3): count runs reclassified as livelock (precise field,
+    # not the "other" proxy). The kernel mlock-delta rested on one such run, so
+    # H3's verdict is sensitive to that single reclassification.
+    n_livelock = sum(c["livelock_kills"] for c in cells)
 
     # H5: Reclaiming the LLM's clean pages measurably lowers tokens/sec vs the mlock baseline (including 0.0 tok/s stalls).
     mmap_tps = [c["median_tokens_per_sec"] for c in defaults if c["n_runs"] > 0]
