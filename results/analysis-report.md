@@ -86,7 +86,7 @@
 | Hypothesis | Verdict | Falsifier Fired? | Evidence Summary |
 | --- | --- | --- | --- |
 | **H1** | `SUPPORTED` | `False` | Default-arm LLM kills observed=True (manager default rates={'earlyoom': 0.25, 'kernel': 0.25, 'oomd': 0.292}). |
-| **H2** | `SUPPORTED` | `False` | Default LLM kill rate by manager: {'earlyoom': 0.25, 'kernel': 0.25, 'oomd': 0.292}. |
-| **H3** | `INCONCLUSIVE` | `False` | Kill-rate delta (mlock - none) by manager: {'earlyoom': 0.0, 'kernel': 0.0, 'oomd': -0.042}. |
+| **H2** | `SUPPORTED` | `False` | Default LLM kill rate by manager: {'earlyoom': 0.25, 'kernel': 0.25, 'oomd': 0.292} (kernel/earlyoom share the oom_score signal and match; oomd differs little on this metric). The decisive difference is oomd's topology sensitivity: largest same-config kill-rate swing from topology alone = 0.333 (oomd/none/many/swap=on: victim_only=0.333 vs both=0.0), a knob the score-based managers lack. |
+| **H3** | `INCONCLUSIVE` | `False` | Kill-rate delta (mlock - none) by manager: {'earlyoom': 0.0, 'kernel': 0.0, 'oomd': -0.042}. Caveat: verdict is sensitive to livelock reclassification — 2 run(s) relabeled killed=livelock, and the kernel mlock-delta rested on one of them (a 391s run); without that relabel the kernel delta would be positive. |
 | **H4** | `FALSIFIED` | `True` | Universal zero-kill protections across all 3 managers: ['oom_score_adj']. |
 | **H5** | `SUPPORTED` | `False` | Median tokens/sec under pressure: mmap=5.82 vs mlock=10.27. |

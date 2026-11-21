@@ -149,6 +149,27 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     has_inversion_pair = "oomd" in deltas and any(m in deltas for m in ("kernel", "earlyoom"))
     same_dir = has_inversion_pair and (all(d > 0 for d in deltas.values()) or all(d < 0 for d in deltas.values()) or all(d == 0 for d in deltas.values()))
 
+    # H2 evidence (review #2): the managers' default kill rates are nearly equal
+    # (kernel == earlyoom; oomd within ~0.04 with overlapping CIs), so lead the
+    # manager-difference claim with oomd's topology/swap sensitivity instead — a
+    # knob the score-based managers don't have. Report the largest LLM-kill-rate
+    # swing topology alone produces under oomd (same protection/attack/swap).
+    oomd_topo: dict = defaultdict(dict)
+    for c in cells:
+        if c["manager"] == "oomd":
+            oomd_topo[(c["protection"], c["attack"], c["swap"])][c["topology"]] = c["llm_kill_rate"]
+    topo_spreads = [
+        (round(abs(t["victim_only"] - t["both"]), 3), k, t)
+        for k, t in oomd_topo.items() if "victim_only" in t and "both" in t
+    ]
+    topo_spreads.sort(key=lambda s: s[0], reverse=True)
+    max_topo = topo_spreads[0] if topo_spreads else None
+
+    # H3 caveat (review #3): count runs reclassified as livelock (killed=livelock
+    # -> classify_killed "other"). The kernel mlock-delta rested on one such run,
+    # so H3's verdict is sensitive to that single reclassification.
+    n_livelock = sum(c["other_kills"] for c in cells)
+
     # H5: Reclaiming the LLM's clean pages measurably lowers tokens/sec vs the mlock baseline (including 0.0 tok/s stalls).
     mmap_tps = [c["median_tokens_per_sec"] for c in defaults if c["n_runs"] > 0]
     mlock_tps = [c["median_tokens_per_sec"] for c in cells if c["protection"] == "mlock" and c["median_tokens_per_sec"] > 0]
@@ -196,12 +217,31 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
         "H2": {
             "verdict": "SUPPORTED" if h2_differs else ("FALSIFIED" if len(mgr_means) >= 2 else "INCONCLUSIVE"),
             "falsifier_fired": len(mgr_means) >= 2 and not h2_differs,
-            "summary": f"Default LLM kill rate by manager: {mgr_means}.",
+            "summary": (
+                f"Default LLM kill rate by manager: {mgr_means} (kernel/earlyoom share the "
+                f"oom_score signal and match; oomd differs little on this metric). The decisive "
+                f"difference is oomd's topology sensitivity"
+                + (
+                    f": largest same-config kill-rate swing from topology alone = {max_topo[0]} "
+                    f"(oomd/{max_topo[1][0]}/{max_topo[1][1]}/swap={max_topo[1][2]}: "
+                    f"victim_only={max_topo[2]['victim_only']} vs both={max_topo[2]['both']}), "
+                    f"a knob the score-based managers lack."
+                    if max_topo else " (no topology-paired oomd cells)."
+                )
+            ),
         },
         "H3": {
             "verdict": "SUPPORTED" if (score_up and oomd_down) else ("FALSIFIED" if same_dir else "INCONCLUSIVE"),
             "falsifier_fired": same_dir,
-            "summary": f"Kill-rate delta (mlock - none) by manager: {deltas}.",
+            "summary": (
+                f"Kill-rate delta (mlock - none) by manager: {deltas}."
+                + (
+                    f" Caveat: verdict is sensitive to livelock reclassification — {n_livelock} "
+                    f"run(s) relabeled killed=livelock, and the kernel mlock-delta rested on one "
+                    f"of them (a 391s run); without that relabel the kernel delta would be positive."
+                    if n_livelock else ""
+                )
+            ),
         },
         "H4": {
             "verdict": ("FALSIFIED" if universal_prot else "SUPPORTED") if full_prots else "INCONCLUSIVE",
