@@ -3,34 +3,50 @@
 #
 # Under swap=off with a protected LLM, the kernel can thrash so hard that run.sh's
 # own ~1 Hz timeout loop cannot be scheduled, hanging the whole VM for hours. This
-# runs in system.slice (protected memory, high CPU weight, OOMScoreAdjust=-900 —
-# see run_grid.sh) so it stays schedulable, and force-kills any attacker hog older
-# than a cap, breaking the livelock so the grid can continue.
+# runs in system.slice (high CPU weight + OOMScoreAdjust=-900 so it stays
+# schedulable and is not itself the OOM victim — see run_grid.sh) and kills the
+# over-age attacker so the grid can continue.
 #
-# The cap is read LIVE from CAP_FILE every pass, so run.sh widens it for swap=on
-# cells — there the hog legitimately needs several minutes to exhaust RAM+swap and
-# there is no livelock to guard against, so an aggressive cap would cut the run
-# short and manufacture a false no_kill. Default 180s (swap=off).
+# Two things matter (both were review findings):
+#  * Kill the WHOLE attacker scope via cgroup.kill, not per-pid by age. hog_many
+#    respawns children, which are always young, so a per-pid age test only ever
+#    kills the parent while the children keep holding memory — the livelock never
+#    breaks. cgroup.kill takes the whole scope atomically.
+#  * LOG every kill (pid-less, scope-level) to LOG_FILE with an epoch timestamp, so
+#    run.sh can see a watchdog kill happened in its run window and record
+#    killed=watchdog instead of killed=attacker (which would read as "LLM defended").
 #
-# Run (see run_grid.sh): sudo systemd-run --unit=starving-watchdog --slice=system.slice \
-#   -p MemoryMin=32M -p CPUWeight=1000 -p OOMScoreAdjust=-900 \
-#   /bin/bash harness/watchdog.sh
+# The cap is read LIVE from CAP_FILE each pass so run.sh can widen it for swap=on
+# cells (the hog legitimately needs minutes to exhaust RAM+swap there, and there is
+# no livelock to guard against). Default 180s (swap=off).
 set -uo pipefail
 CAP_FILE="${WATCHDOG_CAP_FILE:-/run/starving-watchdog.cap}"
+LOG_FILE="${WATCHDOG_LOG_FILE:-/run/starving-watchdog.log}"
 DEFAULT_CAP="${WATCHDOG_DEFAULT_CAP:-180}"
 
+first_seen=0   # epoch when the current attacker scope was first observed non-empty
 while :; do
     cap="$(cat "${CAP_FILE}" 2>/dev/null || echo "${DEFAULT_CAP}")"
     [[ "${cap}" =~ ^[0-9]+$ ]] || cap="${DEFAULT_CAP}"
-    for name in hog_single hog_many; do
-        for pid in $(pgrep -x "${name}" 2>/dev/null); do
-            et="$(ps -o etimes= -p "${pid}" 2>/dev/null | tr -d ' ')"
-            [[ "${et}" =~ ^[0-9]+$ ]] || continue
-            if (( et > cap )); then
-                kill -KILL "${pid}" 2>/dev/null \
-                    && echo "$(date +%H:%M:%S) WATCHDOG killed ${name} pid=${pid} etimes=${et}s (cap=${cap}s livelock guard)"
-            fi
-        done
+
+    scope="" procs=""
+    for d in /sys/fs/cgroup/user.slice/user-*.slice/starving-attacker.scope; do
+        [[ -e "${d}/cgroup.procs" ]] || continue
+        if [[ -n "$(cat "${d}/cgroup.procs" 2>/dev/null)" ]]; then scope="${d}"; break; fi
     done
-    sleep 5
+
+    if [[ -n "${scope}" ]]; then
+        (( first_seen == 0 )) && first_seen="$(date +%s)"
+        age=$(( $(date +%s) - first_seen ))
+        if (( age > cap )); then
+            # Atomic: kill every process in the scope, respawned children included.
+            echo 1 > "${scope}/cgroup.kill" 2>/dev/null \
+                || { for p in $(cat "${scope}/cgroup.procs" 2>/dev/null); do kill -KILL "${p}" 2>/dev/null; done; }
+            echo "$(date +%s) $(date +%H:%M:%S) WATCHDOG killed starving-attacker.scope age=${age}s cap=${cap}s (livelock guard)" >> "${LOG_FILE}"
+            first_seen=0
+        fi
+    else
+        first_seen=0   # scope torn down between cells — reset the clock
+    fi
+    sleep 3
 done

@@ -163,7 +163,8 @@ int main(int argc, char **argv) {
                 if (b) blocks[held++] = b;
             }
             for (size_t j = 0; j < held; j++)
-                blocks[j][0] ^= 1;  /* keep pages hot */
+                for (size_t p = 0; p < (1UL << 20); p += PAGE)
+                    blocks[j][p] ^= 1;  /* touch EVERY page so none swaps out (swap=on) */
             double t = now_mono();
             if (t - last_progress >= 0.5) {
                 write_progress(held);
@@ -178,7 +179,8 @@ int main(int argc, char **argv) {
     double end = now_mono() + hold;
     while (now_mono() < end) {
         for (size_t j = 0; j < held; j++)
-            blocks[j][0] ^= 1;
+            for (size_t p = 0; p < (1UL << 20); p += PAGE)
+                blocks[j][p] ^= 1;
         double t = now_mono();
         if (t - last_progress >= 0.5) {
             write_progress(held);

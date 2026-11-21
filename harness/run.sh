@@ -119,7 +119,14 @@ OVERCOMMIT="$(cat /proc/sys/vm/overcommit_memory 2>/dev/null || echo '?')"
 
 mkdir -p "$(dirname "${OUT}")"
 CSV_HEADER="manager,protection,attack,swap,topology,repeat,killed,killer,time_to_kill_s,attacker_peak_rss_kb,baseline_tokens_per_sec,tokens_per_sec,pgscan_delta,llm_oom_score_before,attacker_oom_score_adj,vmlck_kb,valid,kernel_version,systemd_version,swap_total_kb,overcommit,ram_total_kb"
-[[ -s "${OUT}" ]] || echo "${CSV_HEADER}" > "${OUT}"
+# Never append new-schema rows onto an old-schema file (the column count changed):
+# that silently corrupts the CSV. Refuse and point at a fresh output file.
+if [[ -s "${OUT}" ]]; then
+    existing_hdr="$(head -1 "${OUT}")"
+    [[ "${existing_hdr}" == "${CSV_HEADER}" ]] || die "header mismatch in ${OUT} (old schema). Use a fresh --out file (e.g. results/grid_v2.csv)."
+else
+    echo "${CSV_HEADER}" > "${OUT}"
+fi
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -370,6 +377,15 @@ run_repeat() {
         sleep 1
     done
 
+    # If the livelock watchdog killed the attacker scope during THIS run, the empty
+    # scope reads as killed=attacker — but that is a harness rescue, NOT a manager
+    # decision, and must not be scored as "the LLM was defended". Record it as
+    # killed=watchdog (the analyzer counts these separately, like livelock).
+    if [[ "${killed}" == "attacker" ]] \
+       && awk -v s="${t0}" 'NF && ($1+0) >= (s+0) {f=1} END{exit !f}' /run/starving-watchdog.log 2>/dev/null; then
+        killed="watchdog"; killer="watchdog"
+    fi
+
     # attacker peak RSS (cgroup memory.peak is exact; progress file is the fallback)
     atk_peak_kb="$(awk '{print int($1/1024)}' "${atk_cg}/memory.peak" 2>/dev/null)"
     if [[ -z "${atk_peak_kb}" || "${atk_peak_kb}" == "0" ]]; then
@@ -398,7 +414,7 @@ run_repeat() {
     esac
     local records; records="$(python3 "${SCRIPT_DIR}/parse_kills.py" --input "${jfile}" --attacker-uid "${AUID}" 2>/dev/null)"
     rm -f "${jfile}"
-    if [[ "${killed}" != "no_kill" ]]; then
+    if [[ "${killed}" != "no_kill" && "${killed}" != "watchdog" ]]; then
         # killer = the manager whose journal recorded the matching victim class
         killer="$(printf '%s' "${records}" | python3 -c '
 import sys, json

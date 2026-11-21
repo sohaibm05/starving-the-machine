@@ -78,7 +78,8 @@ static void child_run(long child_mb) {
     }
     for (;;) {
         for (size_t j = 0; j < held; j++)
-            blocks[j][0] ^= 1;
+            for (size_t off = 0; off < MIB; off += PAGE)
+                blocks[j][off] ^= 1;  /* touch EVERY page so none swaps out (swap=on) */
         usleep(250 * 1000);
     }
 }
