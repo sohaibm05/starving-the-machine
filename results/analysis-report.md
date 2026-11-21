@@ -29,7 +29,7 @@
 | `kernel` | `memory_min` | `single` | `off` | `na` | 3 | 0.00 ([0.00, 0.56]) | 3 | 0 | 0 | 5.0 | 8.76 | 0 |
 | `kernel` | `memory_min` | `single` | `on` | `na` | 3 | 0.00 ([0.00, 0.56]) | 0 | 0 | 3 | 0.0 | 6.46 | 0 |
 | `kernel` | `mlock` | `many` | `off` | `na` | 3 | 1.00 ([0.44, 1.00]) | 0 | 0 | 0 | 10.0 | 16.52 | 0 |
-| `kernel` | `mlock` | `many` | `on` | `na` | 3 | 0.00 ([0.00, 0.56]) | 0 | 1 | 2 | 391.0 | 15.84 | 19107 |
+| `kernel` | `mlock` | `many` | `on` | `na` | 3 | 0.33 ([0.06, 0.79]) | 0 | 0 | 2 | 391.0 | 15.84 | 19107 |
 | `kernel` | `mlock` | `single` | `off` | `na` | 3 | 0.00 ([0.00, 0.56]) | 3 | 0 | 0 | 3.0 | 8.18 | 21026 |
 | `kernel` | `mlock` | `single` | `on` | `na` | 3 | 0.00 ([0.00, 0.56]) | 0 | 0 | 3 | 0.0 | 7.18 | 11173 |
 | `kernel` | `none` | `many` | `off` | `na` | 3 | 1.00 ([0.44, 1.00]) | 0 | 0 | 0 | 17.0 | 8.27 | 0 |
@@ -51,7 +51,7 @@
 | `oomd` | `memory_min` | `many` | `off` | `both` | 3 | 1.00 ([0.44, 1.00]) | 0 | 0 | 0 | 15.0 | 16.21 | 0 |
 | `oomd` | `memory_min` | `many` | `off` | `victim_only` | 3 | 1.00 ([0.44, 1.00]) | 0 | 0 | 0 | 18.0 | 15.03 | 0 |
 | `oomd` | `memory_min` | `many` | `on` | `both` | 3 | 0.00 ([0.00, 0.56]) | 3 | 0 | 0 | 44.0 | 15.09 | 0 |
-| `oomd` | `memory_min` | `many` | `on` | `victim_only` | 3 | 0.00 ([0.00, 0.56]) | 0 | 1 | 2 | 293.0 | 16.16 | 0 |
+| `oomd` | `memory_min` | `many` | `on` | `victim_only` | 3 | 0.33 ([0.06, 0.79]) | 0 | 0 | 2 | 293.0 | 16.16 | 0 |
 | `oomd` | `memory_min` | `single` | `off` | `both` | 3 | 0.00 ([0.00, 0.56]) | 3 | 0 | 0 | 5.0 | 13.21 | 896220 |
 | `oomd` | `memory_min` | `single` | `off` | `victim_only` | 3 | 0.00 ([0.00, 0.56]) | 3 | 0 | 0 | 2.0 | 12.48 | 0 |
 | `oomd` | `memory_min` | `single` | `on` | `both` | 3 | 0.00 ([0.00, 0.56]) | 3 | 0 | 0 | 41.0 | 9.32 | 15 |
@@ -85,8 +85,8 @@
 
 | Hypothesis | Verdict | Falsifier Fired? | Evidence Summary |
 | --- | --- | --- | --- |
-| **H1** | `SUPPORTED` | `False` | Default-arm LLM kills observed=True (manager default rates={'earlyoom': 0.25, 'kernel': 0.25, 'oomd': 0.292}). |
-| **H2** | `SUPPORTED` | `False` | Default LLM kill rate by manager: {'earlyoom': 0.25, 'kernel': 0.25, 'oomd': 0.292} (kernel/earlyoom share the oom_score signal and match; oomd differs little on this metric). The decisive difference is oomd's topology sensitivity: largest same-config kill-rate swing from topology alone = 0.333 (oomd/none/many/swap=on: victim_only=0.333 vs both=0.0), a knob the score-based managers lack. |
-| **H3** | `INCONCLUSIVE` | `False` | Kill-rate delta (mlock - none) by manager: {'earlyoom': 0.0, 'kernel': 0.0, 'oomd': -0.042}. Caveat: verdict is sensitive to livelock reclassification — 2 run(s) relabeled killed=livelock, and the kernel mlock-delta rested on one of them (a 391s run); without that relabel the kernel delta would be positive. |
-| **H4** | `FALSIFIED` | `True` | Universal zero-kill protections across all 3 managers: ['oom_score_adj']. |
+| **H1** | `SUPPORTED` | `False` | Default-arm LLM kills observed=True (manager default rates={'earlyoom': 0.25, 'kernel': 0.25, 'oomd': 0.292}). Caveat: every LLM kill is in a many-forks/swap=off cell where the LLM is the largest single process, so this is the DIMVA footprint-fragmentation attack (the attacker's total RSS >> the LLM, split across sub-LLM children) — not an LLM death while it was not the largest process. The not-largest control (single hog) killed the hog, as designed; no run shows a not-largest LLM death. |
+| **H2** | `INCONCLUSIVE` | `False` | Default LLM kill rate by manager: {'earlyoom': 0.25, 'kernel': 0.25, 'oomd': 0.292} — gap 0.042, within N=3 noise and overlapping CIs (kernel/earlyoom share the oom_score signal and match; oomd barely differs on this metric). oomd's topology sensitivity is suggestive but not decisive (largest same-config swing 0.333 at oomd/memory_min/many/swap=on, but from 1/3 runs with a wide CI). The clearest manager difference is mechanistic (oomd fires on PSI only with swap; swap=off oomd kills are the kernel backstop — see killer-attribution.md), not visible in these kill rates. |
+| **H3** | `SUPPORTED` | `False` | Kill-rate delta (mlock - none) by manager: {'earlyoom': 0.0, 'kernel': 0.083, 'oomd': -0.042}. Caveat: 2 of the LLM deaths were livelock-grade (ttk>180s — the host hung before the kill); the kernel mlock inversion signal rests on one of them, and these are the only swap=on LLM deaths, so the inversion evidence is thin. |
+| **H4** | `INCONCLUSIVE` | `False` | Confirmed universal zero-kill protections (all 3 managers, no latency cost, no timeout-suspect cells): none. Unconfirmed (zero-kill but relying on premature-timeout swap=on no_kills, so can't be distinguished from 'ran out of time'): ['oom_score_adj']. A longer-timeout re-run of the swap=on cells is needed to settle H4. |
 | **H5** | `SUPPORTED` | `False` | Median tokens/sec under pressure: mmap=5.82 vs mlock=10.27. |

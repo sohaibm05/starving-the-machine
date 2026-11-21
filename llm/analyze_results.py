@@ -99,10 +99,14 @@ def aggregate_cells(rows: list[dict]) -> list[dict]:
         hog_kills = sum(1 for o in outcomes if o == "attacker")
         other_kills = sum(1 for o in outcomes if o == "other")
         no_kills = sum(1 for o in outcomes if o == "no_kill")
-        # Precise livelock count from the raw field (reclassify_livelock.sh sets
-        # killed=livelock). classify_killed buckets it under "other", so count it
-        # directly rather than using other_kills as a proxy.
-        live_kills = sum(1 for r in grp if get_col(r, "killed").strip().lower() == "livelock")
+        # Livelock-grade runs, counted data-drivenly as time_to_kill_s > 180 (the
+        # watchdog hardcap) rather than from a relabel. Works on the raw outcomes
+        # (where these rows are still killed=llm) so livelock LLM deaths are flagged
+        # WITHOUT being hidden from the hypothesis counts.
+        live_kills = sum(
+            1 for r in grp
+            if to_float(get_col(r, "time_to_kill_s", "time_to_kill", "ttk_s")) > 180
+        )
         ci_low, ci_high = wilson_ci(llm_kills, n)
 
         ttk = [to_float(get_col(r, "time_to_kill_s", "time_to_kill", "ttk_s")) for r, o in zip(grp, outcomes) if o != "no_kill" and to_float(get_col(r, "time_to_kill_s", "time_to_kill", "ttk_s")) > 0]
@@ -155,8 +159,14 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     ]
     topo_spreads.sort(key=lambda s: s[0], reverse=True)
     max_topo = topo_spreads[0] if topo_spreads else None
-    rates_differ = len(set(mgr_means.values())) > 1
-    topo_differs = bool(max_topo) and max_topo[0] > 0.0
+    # Require a difference beyond N=3 noise, not any float difference. Default rates
+    # must differ by a clear margin (a proper per-manager CI test is a noted
+    # limitation; 0.25 is a crude stand-in), and a topology swing counts only if it
+    # is a majority flip (>=0.5) rather than a single noisy run (e.g. the 0.333 swing
+    # is 1/3 runs, 95% CI 0.06-0.79 — not decisive on its own).
+    rate_gap = (max(mgr_means.values()) - min(mgr_means.values())) if mgr_means else 0.0
+    rates_differ = rate_gap >= 0.25
+    topo_differs = bool(max_topo) and max_topo[0] >= 0.5
     h2_differs = (rates_differ or topo_differs) if len(mgr_means) >= 2 else False
 
     # H3: mlock inverts across managers: raises oom_score (worse under kernel/earlyoom) but cuts pgscan (better under oomd).
@@ -177,8 +187,13 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     # H3's verdict is sensitive to that single reclassification.
     n_livelock = sum(c["livelock_kills"] for c in cells)
 
-    # H5: Reclaiming the LLM's clean pages measurably lowers tokens/sec vs the mlock baseline (including 0.0 tok/s stalls).
-    mmap_tps = [c["median_tokens_per_sec"] for c in defaults if c["n_runs"] > 0]
+    # H5: Reclaiming the LLM's clean pages measurably lowers tokens/sec vs the mlock
+    # baseline. Zero-handling must be SYMMETRIC: previously mmap kept 0 tok/s samples
+    # while mlock dropped them (`> 0`), which biased the medians toward "supported".
+    # Both sides now drop 0 (treated as unmeasured). This remains an UNPAIRED compare
+    # with no significance test — see the caveats section; a paired per-cell test is
+    # the correct check and is noted as a limitation.
+    mmap_tps = [c["median_tokens_per_sec"] for c in defaults if c["median_tokens_per_sec"] > 0]
     mlock_tps = [c["median_tokens_per_sec"] for c in cells if c["protection"] == "mlock" and c["median_tokens_per_sec"] > 0]
     med_mmap = round(statistics.median(mmap_tps), 2) if mmap_tps else 0.0
     med_mlock = round(statistics.median(mlock_tps), 2) if mlock_tps else 0.0
@@ -209,31 +224,69 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
                 best = max(best, t / b)
         return best >= 0.90
 
+    # A cell's "no kill" is only trustworthy if the attack actually reached a memory
+    # limit. On swap=on with a short timeout the hog can time out at ~2.4 GB on a
+    # 3.9 GB VM — a premature no_kill, not a successful defence. Treat such cells as
+    # UNTRUSTWORTHY for the zero-kill claim. (RAM column is absent in the current CSV;
+    # use the known VM size. A corrected re-run with a longer swap=on timeout removes
+    # these.)
+    RAM_KB = 3910 * 1024
+    def _timeout_suspect(c: dict) -> bool:
+        return (c["swap"] == "on" and c["no_kills"] > 0
+                and 0 < c["median_attacker_peak_rss_kb"] < 0.85 * RAM_KB)
+    def _zero_llm(cs: list[dict]) -> bool:
+        return all(x["llm_kill_rate"] == 0.0 for x in cs)
+    def _any_suspect(cs: list[dict]) -> bool:
+        return any(_timeout_suspect(x) for x in cs)
+
+    # Confirmed universal defence: zero LLM kills under every manager, at no latency
+    # cost, and NONE of the zero-kill cells is a premature-timeout no_kill.
     universal_prot = [
         p for p, mdict in full_prots.items()
-        if all(max(x["llm_kill_rate"] for x in cs) == 0.0 for cs in mdict.values())
+        if all(_zero_llm(cs) for cs in mdict.values())
         and all(_near_own_baseline(cs) for cs in mdict.values())
+        and not any(_any_suspect(cs) for cs in mdict.values())
+    ]
+    # Unconfirmed: looks universal, but some zero-kill cells are timeout-suspect, so
+    # we can't tell a real defence from "the run ended too soon". -> H4 inconclusive.
+    candidate_prot = [
+        p for p, mdict in full_prots.items()
+        if all(_zero_llm(cs) for cs in mdict.values())
+        and all(_near_own_baseline(cs) for cs in mdict.values())
+        and p not in universal_prot
     ]
 
     return {
         "H1": {
             "verdict": "SUPPORTED" if h1_kills else ("FALSIFIED" if all_hog_first else "INCONCLUSIVE"),
             "falsifier_fired": all_hog_first,
-            "summary": f"Default-arm LLM kills observed={h1_kills} (manager default rates={mgr_means}).",
+            "summary": (
+                f"Default-arm LLM kills observed={h1_kills} (manager default rates={mgr_means}). "
+                f"Caveat: every LLM kill is in a many-forks/swap=off cell where the LLM is the "
+                f"largest single process, so this is the DIMVA footprint-fragmentation attack "
+                f"(the attacker's total RSS >> the LLM, split across sub-LLM children) — not an "
+                f"LLM death while it was not the largest process. The not-largest control "
+                f"(single hog) killed the hog, as designed; no run shows a not-largest LLM death."
+            ),
         },
         "H2": {
-            "verdict": "SUPPORTED" if h2_differs else ("FALSIFIED" if len(mgr_means) >= 2 else "INCONCLUSIVE"),
-            "falsifier_fired": len(mgr_means) >= 2 and not h2_differs,
+            # Not differing in kill rate at N=3 does NOT confirm the "all identical"
+            # falsifier (underpowered, and the managers differ mechanistically) — so
+            # it is INCONCLUSIVE, not FALSIFIED.
+            "verdict": "SUPPORTED" if h2_differs else "INCONCLUSIVE",
+            "falsifier_fired": False,
             "summary": (
-                f"Default LLM kill rate by manager: {mgr_means} (kernel/earlyoom share the "
-                f"oom_score signal and match; oomd differs little on this metric). The decisive "
-                f"difference is oomd's topology sensitivity"
+                f"Default LLM kill rate by manager: {mgr_means} — gap {round(rate_gap,3)}, within "
+                f"N=3 noise and overlapping CIs (kernel/earlyoom share the oom_score signal and "
+                f"match; oomd barely differs on this metric). oomd's topology sensitivity is "
+                f"suggestive but not decisive"
                 + (
-                    f": largest same-config kill-rate swing from topology alone = {max_topo[0]} "
-                    f"(oomd/{max_topo[1][0]}/{max_topo[1][1]}/swap={max_topo[1][2]}: "
-                    f"victim_only={max_topo[2]['victim_only']} vs both={max_topo[2]['both']}), "
-                    f"a knob the score-based managers lack."
-                    if max_topo else " (no topology-paired oomd cells)."
+                    f" (largest same-config swing {max_topo[0]} at oomd/{max_topo[1][0]}/"
+                    f"{max_topo[1][1]}/swap={max_topo[1][2]}, but from 1/3 runs with a wide CI). "
+                    f"The clearest manager difference is mechanistic (oomd fires on PSI only with "
+                    f"swap; swap=off oomd kills are the kernel backstop — see killer-attribution.md), "
+                    f"not visible in these kill rates."
+                    if max_topo else "."
                 )
             ),
         },
@@ -243,17 +296,30 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
             "summary": (
                 f"Kill-rate delta (mlock - none) by manager: {deltas}."
                 + (
-                    f" Caveat: verdict is sensitive to livelock reclassification — {n_livelock} "
-                    f"run(s) relabeled killed=livelock, and the kernel mlock-delta rested on one "
-                    f"of them (a 391s run); without that relabel the kernel delta would be positive."
+                    f" Caveat: {n_livelock} of the LLM deaths were livelock-grade (ttk>180s — the "
+                    f"host hung before the kill); the kernel mlock inversion signal rests on one "
+                    f"of them, and these are the only swap=on LLM deaths, so the inversion "
+                    f"evidence is thin."
                     if n_livelock else ""
                 )
             ),
         },
         "H4": {
-            "verdict": ("FALSIFIED" if universal_prot else "SUPPORTED") if full_prots else "INCONCLUSIVE",
+            "verdict": (
+                "FALSIFIED" if universal_prot
+                else ("INCONCLUSIVE" if (candidate_prot or not full_prots) else "SUPPORTED")
+            ),
             "falsifier_fired": bool(universal_prot),
-            "summary": f"Universal zero-kill protections across all 3 managers: {universal_prot or 'none'}.",
+            "summary": (
+                f"Confirmed universal zero-kill protections (all 3 managers, no latency cost, "
+                f"no timeout-suspect cells): {universal_prot or 'none'}."
+                + (
+                    f" Unconfirmed (zero-kill but relying on premature-timeout swap=on no_kills, "
+                    f"so can't be distinguished from 'ran out of time'): {candidate_prot}. A "
+                    f"longer-timeout re-run of the swap=on cells is needed to settle H4."
+                    if candidate_prot else ""
+                )
+            ),
         },
         "H5": {
             "verdict": "SUPPORTED" if h5_holds else ("FALSIFIED" if has_h5 else "INCONCLUSIVE"),

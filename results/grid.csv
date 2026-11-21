@@ -65,7 +65,7 @@ kernel,mlock,many,off,na,3,llm,kernel,10,2764308,17.93,16.52,0,867,0,1085328,1,7
 kernel,mlock,many,on,na,1,no_kill,,0,2329412,16.81,19.86,19107,798,0,1085328,1,7.0.0-43-generic,259.9-0ubuntu0.1
 kernel,mlock,many,on,na,2,no_kill,,0,2303428,14.77,11.95,14298,798,0,1085328,1,7.0.0-43-generic,259.9-0ubuntu0.1
 kernel,memory_min,single,off,na,1,attacker,kernel,5,2146304,16.85,15.52,0,867,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1
-kernel,mlock,many,on,na,1,livelock,livelock,391,2483136,16.68,15.84,288903,798,0,1085328,1,7.0.0-43-generic,259.9-0ubuntu0.1
+kernel,mlock,many,on,na,1,llm,kernel,391,2483136,16.68,15.84,288903,798,0,1085328,1,7.0.0-43-generic,259.9-0ubuntu0.1
 earlyoom,none,single,on,na,1,no_kill,,0,2539344,15.58,5.89,75975,798,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1
 earlyoom,none,single,on,na,2,no_kill,,0,2541416,13.81,5.46,203978,798,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1
 earlyoom,none,single,on,na,3,no_kill,,0,2545152,16.14,5.31,62794,798,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1
@@ -205,7 +205,7 @@ oomd,memory_min,many,off,both,1,llm,oomd,15,0,17.39,16.81,0,867,0,0,1,7.0.0-43-g
 oomd,memory_min,many,off,both,2,llm,oomd,82,0,16.73,16.21,0,867,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1
 oomd,memory_min,many,off,both,3,llm,oomd,14,0,17.05,15.56,0,867,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1
 oomd,memory_min,many,on,victim_only,1,no_kill,,0,2451400,17.5,16.88,0,798,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1
-oomd,memory_min,many,on,victim_only,2,livelock,livelock,293,0,16.65,16.16,0,798,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1
+oomd,memory_min,many,on,victim_only,2,llm,oomd,293,0,16.65,16.16,0,798,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1
 oomd,memory_min,many,on,victim_only,3,no_kill,,0,2440044,16.96,15.25,0,798,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1
 oomd,memory_min,many,on,both,1,attacker,oomd,44,3145728,17.5,15.07,13,798,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1
 oomd,memory_min,many,on,both,2,attacker,oomd,45,3145728,17.08,15.58,0,798,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1
