@@ -23,6 +23,16 @@ in="${1:?usage: reclassify_livelock.sh <in.csv> <out.csv>}"
 out="${2:?usage: reclassify_livelock.sh <in.csv> <out.csv>}"
 HARDCAP="${WATCHDOG_HARDCAP_S:-180}"
 
+# Guard against a column-order change silently corrupting the rewrite: this script
+# hardcodes column 7=killed, 8=killer, 9=time_to_kill_s. Verify the header first.
+hdr="$(head -1 "$in")"
+expect='manager,protection,attack,swap,topology,repeat,killed,killer,time_to_kill_s'
+case "$hdr" in
+  "$expect",*) : ;;  # header starts with the expected 9 columns in order
+  *) echo "ERROR: unexpected header; columns 7/8/9 must be killed,killer,time_to_kill_s" >&2
+     echo "  got: $hdr" >&2; exit 3 ;;
+esac
+
 awk -F, -v cap="$HARDCAP" 'BEGIN{OFS=","}
   NR==1 { print; next }                       # header
   { if (($9+0) > cap) { $7="livelock"; $8="livelock" } print }

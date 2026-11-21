@@ -119,7 +119,11 @@ def entry_timestamp(entry: dict) -> str | None:
 def classify_victim(comm: str | None, unit_or_cgroup: str | None,
                     uid, attacker_uid: int | None) -> str:
     """Map a victim onto llm | monitor | attacker | other (CLAUDE.md)."""
-    comm = comm or ""
+    # Normalize: a comm set with a trailing newline (e.g. Track B's "starving-mon\n")
+    # would otherwise miss the exact-match sets below. NOTE: this does not rescue a
+    # kernel OOM line whose comm contains a literal '\n' (KERNEL_KILL_RE's `.*` won't
+    # cross it) — the real fix for that is dropping the '\n' in the comm source.
+    comm = (comm or "").strip()
     loc = unit_or_cgroup or ""
     if comm in LLM_COMMS or LLM_UNIT_RE.search(loc):
         return "llm"

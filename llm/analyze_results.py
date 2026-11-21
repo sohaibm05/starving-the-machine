@@ -158,16 +158,33 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     h5_holds = has_h5 and med_mmap < med_mlock * 0.90
 
     # H4: No single protection defends against all three managers at no meaningful latency cost.
-    ref_tps = med_mlock or med_mmap
+    # The latency cost of a protection must be measured against the SAME load mode without it
+    # (its own clean baseline_tokens_per_sec), NOT against the mlock throughput. A protection
+    # that leaves the weights mmap'd (oom_score_adj, memory_min, avoid) is inherently slower
+    # than mlock under reclaim pressure, but that penalty is H5 — the cost of the mmap load
+    # mode — not a cost of the protection, which changes no load mode. Comparing to the mlock
+    # median silently disqualified oom_score_adj (mmap, ~8.8 tok/s < 0.9*mlock) even though it
+    # runs at ~97% of its own baseline in the dangerous many/off condition.
     prot_cells = defaultdict(dict)
     for c in cells:
         if c["protection"] != "none":
             prot_cells[c["protection"]].setdefault(c["manager"], []).append(c)
     full_prots = {p: mdict for p, mdict in prot_cells.items() if len(mdict) >= 3}
+
+    def _near_own_baseline(cs: list[dict]) -> bool:
+        # True if, in its best configuration under this manager, the protection keeps
+        # throughput within 10% of its own clean baseline (same load mode as `none`).
+        best = 0.0
+        for x in cs:
+            b, t = x["median_baseline_tps"], x["median_tokens_per_sec"]
+            if b > 0 and t > 0:
+                best = max(best, t / b)
+        return best >= 0.90
+
     universal_prot = [
         p for p, mdict in full_prots.items()
         if all(max(x["llm_kill_rate"] for x in cs) == 0.0 for cs in mdict.values())
-        and (ref_tps == 0.0 or all(max(x["median_tokens_per_sec"] for x in cs) >= ref_tps * 0.90 for cs in mdict.values()))
+        and all(_near_own_baseline(cs) for cs in mdict.values())
     ]
 
     return {

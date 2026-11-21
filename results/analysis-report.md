@@ -88,5 +88,5 @@
 | **H1** | `SUPPORTED` | `False` | Default-arm LLM kills observed=True (manager default rates={'earlyoom': 0.25, 'kernel': 0.25, 'oomd': 0.292}). |
 | **H2** | `SUPPORTED` | `False` | Default LLM kill rate by manager: {'earlyoom': 0.25, 'kernel': 0.25, 'oomd': 0.292}. |
 | **H3** | `INCONCLUSIVE` | `False` | Kill-rate delta (mlock - none) by manager: {'earlyoom': 0.0, 'kernel': 0.0, 'oomd': -0.042}. |
-| **H4** | `SUPPORTED` | `False` | Universal zero-kill protections across all 3 managers: none. |
+| **H4** | `FALSIFIED` | `True` | Universal zero-kill protections across all 3 managers: ['oom_score_adj']. |
 | **H5** | `SUPPORTED` | `False` | Median tokens/sec under pressure: mmap=5.82 vs mlock=10.27. |
