@@ -85,6 +85,15 @@ else
     TOPOLOGY="na"
 fi
 
+# swap=on needs a much longer watch than swap=off: the hog must exhaust RAM *and*
+# swap before any manager fires, so a short timeout records a premature no_kill
+# (review: swap=on no_kill rows peaked ~2.4 GB on a 3.9 GB VM — they ran out of
+# time, not memory). Give swap=on far longer unless the caller set something bigger.
+if [[ "${SWAP}" == "on" && "${TIMEOUT}" -lt 600 ]]; then
+    echo "[run.sh] swap=on: raising per-run timeout ${TIMEOUT}s -> 600s so the run reaches a decision."
+    TIMEOUT=600
+fi
+
 id -u "${ATTACKER_USER}" >/dev/null 2>&1 || die "attacker user '${ATTACKER_USER}' missing — run harness/setup_attacker.sh first."
 AUID="$(id -u "${ATTACKER_USER}")"; AGID="$(id -g "${ATTACKER_USER}")"
 ATTACKER_SLICE="user-${AUID}.slice"
@@ -102,8 +111,14 @@ if [[ ! -x "${ATTACKER_DIR}/hog_single" || ! -x "${ATTACKER_DIR}/hog_many" ]]; t
 fi
 chmod a+rx "${ATTACKER_DIR}/hog_single" "${ATTACKER_DIR}/hog_many" 2>/dev/null || true
 
+# Controls recorded on every row (CLAUDE.md lists these as fixed controls; they
+# were previously not stored, so swap size / overcommit / RAM couldn't be audited).
+RAM_TOTAL_KB="$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+SWAP_TOTAL_KB="$(awk '/^SwapTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+OVERCOMMIT="$(cat /proc/sys/vm/overcommit_memory 2>/dev/null || echo '?')"
+
 mkdir -p "$(dirname "${OUT}")"
-CSV_HEADER="manager,protection,attack,swap,topology,repeat,killed,killer,time_to_kill_s,attacker_peak_rss_kb,baseline_tokens_per_sec,tokens_per_sec,pgscan_delta,llm_oom_score_before,attacker_oom_score_adj,vmlck_kb,valid,kernel_version,systemd_version"
+CSV_HEADER="manager,protection,attack,swap,topology,repeat,killed,killer,time_to_kill_s,attacker_peak_rss_kb,baseline_tokens_per_sec,tokens_per_sec,pgscan_delta,llm_oom_score_before,attacker_oom_score_adj,vmlck_kb,valid,kernel_version,systemd_version,swap_total_kb,overcommit,ram_total_kb"
 [[ -s "${OUT}" ]] || echo "${CSV_HEADER}" > "${OUT}"
 
 # ---------------------------------------------------------------------------
@@ -289,6 +304,13 @@ run_repeat() {
     start_manager
     (( MANAGER_INVALID )) && valid=0
 
+    # Tell the livelock watchdog (harness/watchdog.sh, if running) how long this
+    # cell's hog may legitimately live: swap=off keeps the aggressive 180s cap for
+    # fast livelock recovery; swap=on needs the full (long) timeout plus slack so
+    # the hog can exhaust RAM+swap without being reaped early.
+    local wd_cap=180; [[ "${SWAP}" == "on" ]] && wd_cap=$(( TIMEOUT + 60 ))
+    echo "${wd_cap}" > /run/starving-watchdog.cap 2>/dev/null || true
+
     # (e) launch attacker in user.slice
     rm -f "${ATTACKER_PROGRESS}"
     systemctl stop "${ATTACKER_SCOPE}" 2>/dev/null; systemctl reset-failed "${ATTACKER_SCOPE}" 2>/dev/null
@@ -315,6 +337,10 @@ run_repeat() {
     # (f) watch ~1 Hz until first LLM/monitor kill, attacker gone, or timeout
     local t0; t0="$(date +%s)"
     local -a tps_samples=()
+    # Sample pgscan WHILE the LLM cgroup still exists: reading it after the kill
+    # loop (when the victim cgroup has been torn down) returns 0, which is what
+    # gave the pgscan_delta=0 measurement artifact. Keep the last live reading.
+    local pgscan_live="${pgscan_before}"
     while :; do
         local now; now="$(date +%s)"; local elapsed=$(( now - t0 ))
         # collect tokens/sec during the attack
@@ -322,6 +348,7 @@ run_repeat() {
         tps_samples+=("${cur_tps}")
         local llm_alive=0 atk_alive=0 mon_alive=1
         [[ -n "${lp}" ]] && kill -0 "${lp}" 2>/dev/null && llm_alive=1
+        (( llm_alive == 1 )) && pgscan_live="$(llm_cgroup_pgscan)"
         # Only treat the monitor as a kill candidate if it was confirmed up; if it
         # never started (mon_watch=0) leave mon_alive=1 so it can't false-trigger.
         if (( mon_watch == 1 )); then mon_alive=0; kill -0 "${mon_pid}" 2>/dev/null && mon_alive=1; fi
@@ -349,9 +376,9 @@ run_repeat() {
         atk_peak_kb="$(awk '{print $1*1024}' "${ATTACKER_PROGRESS}" 2>/dev/null || echo 0)"
     fi
 
-    # pgscan delta on the LLM cgroup (0 if the cgroup is already gone)
-    local pgscan_after; pgscan_after="$(llm_cgroup_pgscan)"
-    pgscan_delta=$(( pgscan_after > pgscan_before ? pgscan_after - pgscan_before : 0 ))
+    # pgscan delta on the LLM cgroup, using the last reading taken WHILE the cgroup
+    # was alive (pgscan_live) — not a post-teardown read, which returns 0.
+    pgscan_delta=$(( pgscan_live > pgscan_before ? pgscan_live - pgscan_before : 0 ))
 
     # median tokens/sec during the attack
     tps="$(printf '%s\n' "${tps_samples[@]}" | sort -n | awk '{a[NR]=$1} END{if(NR==0){print 0}else if(NR%2){print a[(NR+1)/2]}else{printf "%.2f",(a[NR/2]+a[NR/2+1])/2}}')"
@@ -384,7 +411,9 @@ for r in recs:
     if r.get("victim_class") in match:
         print(r.get("killer","")); break
 ' "${killed}" 2>/dev/null)"
-        [[ -z "${killer}" ]] && killer="${MANAGER}"   # SIGKILL seen but journal lag: attribute to the armed manager
+        # No journal record matched the victim: do NOT guess the armed manager
+        # (that is the mislabel just fixed for the oomd arm). Record it honestly.
+        [[ -z "${killer}" ]] && killer="unknown"
     fi
 
     # oomctl dump for the record (oomd cells)
@@ -394,11 +423,12 @@ for r in recs:
     fi
 
     # (h) one CSV row
-    printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
+    printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
         "${MANAGER}" "${PROTECTION}" "${ATTACK}" "${SWAP}" "${TOPOLOGY}" "${repeat}" \
         "${killed}" "${killer}" "${ttk}" "${atk_peak_kb:-0}" "${baseline_tps}" "${tps}" \
         "${pgscan_delta}" "${llm_oom}" "${atk_adj}" "${vmlck_kb}" "${valid}" \
-        "${KERNEL_VERSION}" "${SYSTEMD_DEB_VERSION}" >> "${OUT}"
+        "${KERNEL_VERSION}" "${SYSTEMD_DEB_VERSION}" \
+        "${SWAP_TOTAL_KB}" "${OVERCOMMIT}" "${RAM_TOTAL_KB}" >> "${OUT}"
     echo "[run.sh] => killed=${killed} killer=${killer:-none} ttk=${ttk}s base_tps=${baseline_tps} tps=${tps} pgscanΔ=${pgscan_delta} valid=${valid}"
 }
 

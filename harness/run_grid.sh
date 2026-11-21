@@ -39,6 +39,25 @@ done
 
 [[ ${EUID:-$(id -u)} -eq 0 || "${DRY_RUN}" == "1" ]] || { echo "[run_grid.sh] run as root (or --dry-run)"; exit 2; }
 
+# Arm the livelock watchdog (harness/watchdog.sh) in system.slice before any cell:
+# swap=off protected-LLM cells can thrash so hard the whole VM hangs, and run.sh's
+# own timeout can't be scheduled to recover. The watchdog stays schedulable and
+# force-kills over-age hogs; run.sh drives its cap live (180s swap=off, long for
+# swap=on). Previously this lived only in a git-ignored dir, so the grid couldn't
+# be reproduced with one command.
+if [[ "${DRY_RUN}" != "1" ]]; then
+    systemctl reset-failed starving-watchdog.service 2>/dev/null || true
+    echo 180 > /run/starving-watchdog.cap 2>/dev/null || true
+    if systemd-run --unit=starving-watchdog --slice=system.slice --collect \
+            -p MemoryMin=32M -p CPUWeight=1000 -p OOMScoreAdjust=-900 \
+            /bin/bash "${SCRIPT_DIR}/watchdog.sh" >/dev/null 2>&1; then
+        echo "[run_grid.sh] livelock watchdog armed (system.slice)."
+        trap 'systemctl stop starving-watchdog.service 2>/dev/null || true' EXIT
+    else
+        echo "[run_grid.sh] WARNING: could not arm watchdog — swap=off cells may hang the VM."
+    fi
+fi
+
 # Managers / protections / attacks / swaps from CLAUDE.md. avoid is earlyoom+oomd
 # only; topology is oomd only. Decisive cells are enumerated first explicitly;
 # the full sweep follows and the resume-skip de-dups the overlap.
