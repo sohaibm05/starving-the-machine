@@ -30,3 +30,10 @@ __pycache__/
 .vscode/
 .idea/
 .DS_Store
+
+# Sohaib's personal journal / demo materials (not graded code)
+sohaibs-journal/
+
+# grid run working artifacts (not deliverables)
+results/*.checkpoint.csv
+results/*.bak
