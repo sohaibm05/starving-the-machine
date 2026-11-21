@@ -361,7 +361,13 @@ run_repeat() {
     case "${MANAGER}" in
         kernel)   journalctl -k -o json --since "@${SINCE}" > "${jfile}" 2>/dev/null ;;
         earlyoom) journalctl -o json --since "@${SINCE}" SYSLOG_IDENTIFIER=earlyoom > "${jfile}" 2>/dev/null ;;
-        oomd)     journalctl -u systemd-oomd -o json --since "@${SINCE}" > "${jfile}" 2>/dev/null ;;
+        # oomd is degraded without swap ("No swap; memory pressure usage will be
+        # degraded") and frequently never fires — the always-on kernel backstop
+        # makes the kill instead. Capture BOTH journals so parse_kills attributes
+        # such kills to `kernel`, not the fallback `oomd`. Verified 2026-11-21:
+        # swap=off oomd cells are kernel-backstop kills; swap=on are genuine oomd.
+        oomd)     { journalctl -k -o json --since "@${SINCE}";
+                    journalctl -u systemd-oomd -o json --since "@${SINCE}"; } > "${jfile}" 2>/dev/null ;;
     esac
     local records; records="$(python3 "${SCRIPT_DIR}/parse_kills.py" --input "${jfile}" --attacker-uid "${AUID}" 2>/dev/null)"
     rm -f "${jfile}"
