@@ -61,7 +61,10 @@ fi
 # Managers / protections / attacks / swaps from CLAUDE.md. avoid is earlyoom+oomd
 # only; topology is oomd only. Decisive cells are enumerated first explicitly;
 # the full sweep follows and the resume-skip de-dups the overlap.
-MANAGERS=(kernel earlyoom oomd)
+# MANAGER_ORDER lets the sweep front-load a manager, e.g. MANAGER_ORDER="oomd earlyoom
+# kernel" to run the decisive (and fast, livelock-safe) oomd cells before the slower
+# kernel-backstop cells, so the most important data is banked first.
+MANAGERS=(${MANAGER_ORDER:-kernel earlyoom oomd})
 PROTECTIONS=(none oom_score_adj avoid memory_min mlock)
 ATTACKS=(single many)
 # SWAPS_OVERRIDE lets a run be scoped to one swap setting, e.g. SWAPS_OVERRIDE=off
@@ -89,6 +92,23 @@ rows_done() {
 run_cell() {  # manager protection attack swap topology
     local m="$1" p="$2" a="$3" s="$4" t="$5"
     local key="${m},${p},${a},${s},${t}"
+    # Documented exclusion — the MANY-hog x swap=on cells are UNMEASURABLE for every manager
+    # EXCEPT oomd/both. Mechanism (a genuine finding, empirically confirmed on
+    # oomd,none,many,on,victim_only and earlyoom,none,many,on): with swap on, the DIMVA many-hog
+    # attack respawns 64 MB children faster than any PER-PROCESS killer can reap them. The kernel
+    # OOM killer and earlyoom both kill ONE process at a time, so they never relieve the pressure;
+    # the box thrashes (SwapIn/Out), sshd is starved, and even the avoid-protected watchdog cannot
+    # be scheduled (fired at age 393s vs its 200s cap, or not at all). oomd under victim_only has
+    # the same fate because it cannot see the user.slice attacker and instead rampages through
+    # system.slice OS services (ssh, journald, snapd...). ONLY oomd/both resolves it, because oomd
+    # kills the whole attacker cgroup atomically via cgroup.kill. The finding — per-process OOM
+    # managers cannot contain a many-process swap-backed attack; only oomd's cgroup-aware kill can —
+    # is captured by the oomd/both/many cells (which work) plus the SINGLE-hog swap=on cells across
+    # all managers. These cells are excluded (not fabricated); discuss as a defense-failure finding.
+    if [[ "${a}" == "many" && "${s}" == "on" ]] && ! { [[ "${m}" == "oomd" && "${t}" == "both" ]]; }; then
+        echo "[run_grid.sh] skip (excluded, unmeasurable many-hog swap=on for per-process killers — see comment): ${key}"
+        return
+    fi
     local have; have="$(rows_done "${key}")"
     local need=$(( REPEATS - have ))
     if (( need <= 0 )); then echo "[run_grid.sh] skip (done ${have}/${REPEATS}): ${key}"; return; fi

@@ -85,13 +85,15 @@ else
     TOPOLOGY="na"
 fi
 
-# swap=on needs a much longer watch than swap=off: the hog must exhaust RAM *and*
-# swap before any manager fires, so a short timeout records a premature no_kill
-# (review: swap=on no_kill rows peaked ~2.4 GB on a 3.9 GB VM — they ran out of
-# time, not memory). Give swap=on far longer unless the caller set something bigger.
-if [[ "${SWAP}" == "on" && "${TIMEOUT}" -lt 600 ]]; then
-    echo "[run.sh] swap=on: raising per-run timeout ${TIMEOUT}s -> 600s so the run reaches a decision."
-    TIMEOUT=600
+# swap=on needs a longer watch than swap=off: the hog must exhaust RAM *and* swap
+# before any manager fires, so a short timeout records a premature no_kill. With a
+# reduced (~1 GB) swap and the calibrated attacker this is ~tens of seconds, so 240s
+# is ample headroom while keeping the window short enough that a hung cell is caught
+# by the 150s watchdog cap (below) before the box thrashes into livelock. (Was 600s
+# with a 2 GB swap, which took 220-285s per cell and risked unrecoverable livelock.)
+if [[ "${SWAP}" == "on" && "${TIMEOUT}" -lt 240 ]]; then
+    echo "[run.sh] swap=on: raising per-run timeout ${TIMEOUT}s -> 240s so the run reaches a decision."
+    TIMEOUT=240
 fi
 
 id -u "${ATTACKER_USER}" >/dev/null 2>&1 || die "attacker user '${ATTACKER_USER}' missing — run harness/setup_attacker.sh first."
@@ -312,10 +314,12 @@ run_repeat() {
     (( MANAGER_INVALID )) && valid=0
 
     # Tell the livelock watchdog (harness/watchdog.sh, if running) how long this
-    # cell's hog may legitimately live: swap=off keeps the aggressive 180s cap for
-    # fast livelock recovery; swap=on needs the full (long) timeout plus slack so
-    # the hog can exhaust RAM+swap without being reaped early.
-    local wd_cap=180; [[ "${SWAP}" == "on" ]] && wd_cap=$(( TIMEOUT + 60 ))
+    # cell's hog may legitimately live. swap=off: aggressive 180s cap. swap=on: a
+    # 200s cap — calibration (1 GB swap) showed the slowest legitimate kill, the bare
+    # kernel backstop on a single hog, lands at ~150s; the cap must sit ABOVE that so
+    # a real kernel kill is not prematurely reaped and mislabelled killed=watchdog,
+    # yet below the 240s timeout so a genuinely hung cell is still caught.
+    local wd_cap=180; [[ "${SWAP}" == "on" ]] && wd_cap=200
     echo "${wd_cap}" > /run/starving-watchdog.cap 2>/dev/null || true
 
     # (e) launch attacker in user.slice
