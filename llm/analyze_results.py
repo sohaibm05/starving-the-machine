@@ -400,6 +400,15 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     # earlyoom many x swap=on cells are unmeasured (excluded host-DoS).
     osa_disq = prot_disqual.get("oom_score_adj", [])
     osa_thin = len(osa_disq) == 1
+    # The SAME cell with no protection, to check whether oom_score_adj is actually worse: if the
+    # unprotected cell also died, the single protected kill is just oomd's usual choice, not the
+    # protection making things worse. (Review #3 — do not overclaim "design showing through".)
+    osa_none_rate = next(
+        (c["llm_kill_rate"] for c in cells
+         if c["manager"] == "oomd" and c["protection"] == "none" and c["attack"] == "many"
+         and c["swap"] == "on" and c["topology"] == "both"),
+        None,
+    )
     _disq_str = "; ".join(f"{p}: {', '.join(d) if d else '(disqualified by a non-kill criterion)'}"
                           for p, d in sorted(prot_disqual.items()))
 
@@ -489,11 +498,13 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
                 )
                 + f" Why each candidate is not universal (measured): {_disq_str}. "
                 + (
-                    f"NB: oom_score_adj is disqualified by a SINGLE oomd run — but that is not a "
-                    f"statistical fluke: oomd IGNORES oom_score_adj by design (it selects on PSI/pgscan, "
-                    f"not oom_score), so oom_score_adj cannot defend against oomd, and the 1/3 kill is "
-                    f"that design showing through. Its kernel/earlyoom many x swap=on cells are UNMEASURED "
-                    f"(excluded host-DoS), so its score-manager universality is untested. "
+                    f"NB: oom_score_adj is disqualified by only a SINGLE oomd run, which is WEAK evidence "
+                    f"— the same cell with NO protection killed the LLM {('%d/3' % round((osa_none_rate or 0)*3)) if osa_none_rate is not None else '0/3'}, "
+                    f"so one run cannot tell 'oom_score_adj made it worse' from oomd's ordinary pgscan-based "
+                    f"choice. What is solid is the SOURCE-CODE fact: oomd selects on PSI/pgscan and ignores "
+                    f"oom_score_adj, so oom_score_adj cannot be a GUARANTEED defence under oomd (the kill is "
+                    f"consistent with that). Its kernel/earlyoom many x swap=on cells are UNMEASURED (excluded "
+                    f"host-DoS), so its score-manager universality is untested too. "
                     if osa_thin else ""
                 )
                 + (

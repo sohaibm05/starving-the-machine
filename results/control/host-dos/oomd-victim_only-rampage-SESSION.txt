@@ -1,15 +1,30 @@
-# journalctl -u systemd-oomd — recorded during the 2026-11-22 session (volatile journal; original lost to VM resets)
-# Cell: oomd/none/many/on/victim_only. oomd monitors ONLY system.slice here, so it cannot select
-# the user.slice attacker and instead kills system.slice members under the global pressure.
-# NB: partly a setup artifact — the harness sets ManagedOOMMemoryPressure=kill on all of system.slice.
+# systemd-oomd killing system.slice members under victim_only.
+# SOURCE: `journalctl -u systemd-oomd -o cat`, captured during the 2026-11-22 session.
+#   The `-o cat` format OMITS the timestamp / host / `systemd-oomd[pid]:` prefix BY DESIGN;
+#   the lines below are the exact `-o cat` output, not the full default journal line.
+#   The original volatile journal was lost to the subsequent VM resets (see README.md).
+# CELL: oomd/none/many/on/victim_only (oomd monitors only system.slice, so it cannot select
+#   the user.slice attacker and instead kills system.slice members under the global pressure).
+# NB these span more than one debugging episode of that cell (the VM was reset / the watchdog
+#   re-armed several times); treat them as a set of observed oomd victim selections, not one run.
 Killed /system.slice/starving-watchdog.service due to memory pressure for /system.slice being 77.47% > 60.00% for > 20s with reclaim activity
 Killed /system.slice/starving-monitor.service due to memory pressure for /system.slice being 83.84% > 60.00% for > 20s with reclaim activity
 Killed /system.slice/ssh.service due to memory pressure for /system.slice being 81.85% > 60.00% for > 20s with reclaim activity
 Killed /system.slice/systemd-journald.service due to memory pressure for /system.slice being 82.48% > 60.00% for > 20s with reclaim activity
 Killed /system.slice/snapd.service due to memory pressure for /system.slice being 80.54% > 60.00% for > 20s with reclaim activity
-# Aggregate over the run window (uniq -c of the Killed lines):
-#   1 Killed /system.slice/rsyslog.service
-#   3 Killed /system.slice/snapd.service
-#   5 Killed /system.slice/ssh.service
-#   5 Killed /system.slice/systemd-journald.service
-#   1 Killed /system.slice/systemd-networkd.service
+Killed /system.slice/ssh.service due to memory pressure for /system.slice being 76.45% > 60.00% for > 20s with reclaim activity
+Killed /system.slice/snapd.service due to memory pressure for /system.slice being 76.37% > 60.00% for > 20s with reclaim activity
+
+# Aggregate over the captured window (count of distinct Killed lines by target):
+#   starving-watchdog.service  >=1   <- oomd killed the watchdog despite ManagedOOMPreference=avoid
+#   starving-monitor.service   >=1   <- the security MONITOR: another "blinds the defense" case
+#   ssh.service                 2
+#   systemd-journald.service    1 (5 seen across the full session)
+#   snapd.service               2 (3 seen across the full session)
+#   rsyslog.service / systemd-networkd.service  also seen (1 each) in a later capture
+#
+# avoid does NOT exempt a cgroup — it only DEPRIORITIZES it in oomd's candidate ranking; under
+# severe sustained pressure oomd still killed starving-watchdog.service. That is why the two
+# watchdog fires in watchdog-log-SESSION.txt (08:43:41 age=224s, 09:28:53 age=393s, ~45 min
+# apart) are from TWO DIFFERENT watchdog instances that were re-armed between episodes, not one
+# continuous run — a `--collect` transient unit is not auto-restarted after oomd kills it.

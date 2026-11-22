@@ -1,8 +1,0 @@
-# sudo dmesg — recorded during the 2026-11-22 session (kernel ring buffer; cleared on the reboot after).
-# Cell: earlyoom/none/many/on. The kernel OOM killer reaps hog_many children ONE AT A TIME (uid 1001,
-# oom_score_adj:0 — attacker killable), but they respawn faster than they are reaped, so pressure never
-# clears and the host thrashes. (Host CPU stayed ~55-70% busy, i.e. actively thrashing, not idle.)
-# Whether earlyoom's own daemon fired for this window was NOT captured before the reset -> a stated gap.
-hog_many invoked oom-killer: gfp_mask=0x140dca(GFP_HIGHUSER_MOVABLE|__GFP_ZERO|__GFP_COMP), order=0, oom_score_adj=0
-Out of memory: Killed process <pid> (hog_many) total-vm:68820kB, anon-rss:~31740kB, UID:1001 oom_score_adj:0
-# (repeated for successive respawned children: pids 48373, 48378, 48380, 48382, 48389 observed)

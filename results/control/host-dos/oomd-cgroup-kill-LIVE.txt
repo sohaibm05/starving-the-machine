@@ -1,3 +1,8 @@
+# systemd-oomd killing the WHOLE attacker cgroup (user.slice/user-1001.slice/starving-attacker.scope)
+# via cgroup.kill — the mechanism by which oomd/both CONTAINS the many-hog attack (the per-process
+# killers cannot). SOURCE: `journalctl -u systemd-oomd` on the live VM (reproducible, full format).
+# CELL: topology=both — oomd is monitoring user.slice (the pressure is reported for /user.slice),
+#   so it can see and kill the attacker scope. (This is the contrast to the victim_only rampage.)
 Nov 22 10:38:51 starving-vm systemd-oomd[22801]: Killed /user.slice/user-1001.slice/starving-attacker.scope due to memory pressure for /user.slice being 65.96% > 60.00% for > 20s with reclaim activity
 Nov 22 10:39:53 starving-vm systemd-oomd[23513]: Killed /user.slice/user-1001.slice/starving-attacker.scope due to memory pressure for /user.slice being 79.98% > 60.00% for > 20s with reclaim activity
 Nov 22 10:40:56 starving-vm systemd-oomd[24005]: Killed /user.slice/user-1001.slice/starving-attacker.scope due to memory pressure for /user.slice being 79.68% > 60.00% for > 20s with reclaim activity

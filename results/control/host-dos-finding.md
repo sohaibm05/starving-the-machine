@@ -23,29 +23,35 @@ These two cells were run and observed to DoS the host. The box became unreachabl
 Raw excerpts are in **`host-dos/`** (session-recorded; the tmpfs/dmesg/volatile-journal
 originals were lost to the subsequent VM resets — see `host-dos/README.md`).
 
-1. **`oomd / none / many / on / victim_only`**
-   - Watchdog log (`/run/starving-watchdog.log`) fired twice:
-     `WATCHDOG killed starving-attacker.scope age=224s cap=200s` and `age=393s cap=200s`
-     (the second shows even the avoid-protected watchdog was starved past its 200 s cap).
-   - `journalctl -u systemd-oomd` over the run window showed oomd killing **system.slice OS
-     services** under the global pressure it could not trace to `user.slice`:
-     `ssh.service` (×5), `systemd-journald.service` (×5), `snapd.service` (×3),
-     `rsyslog.service`, `systemd-networkd.service`. Load reached ~30. This is **partly a setup
-     artifact**: the harness sets `ManagedOOMMemoryPressure=kill` on the whole of `system.slice`,
-     so oomd's victim set includes OS services; a tighter design would scope oomd to a dedicated
-     sub-slice holding only the LLM + monitor. The *mechanism* (oomd under `victim_only` cannot
-     reach the `user.slice` attacker) stands regardless.
-   - Breadcrumb (`/opt/starving-grid-breadcrumb.log`): `START` with no matching `DONE`.
+1. **`oomd / none / many / on / victim_only`** (evidence: `host-dos/oomd-victim_only-rampage-SESSION.txt`,
+   `host-dos/watchdog-log-SESSION.txt`, `host-dos/breadcrumb-SESSION.txt`)
+   - `journalctl -u systemd-oomd` showed oomd killing **system.slice members** under the global
+     pressure it could not trace to `user.slice`: `starving-watchdog.service`,
+     **`starving-monitor.service`** (the security MONITOR — another "blinds the defense" case,
+     observed but not counted), `ssh.service`, `systemd-journald.service`, `snapd.service`,
+     `rsyslog.service`, `systemd-networkd.service`. Load reached ~30. Partly a **setup artifact**:
+     the harness sets `ManagedOOMMemoryPressure=kill` on the whole of `system.slice`, so oomd's
+     victim set includes OS services and the harness's own units; a tighter design would scope
+     oomd to a sub-slice holding only the LLM + monitor. The *mechanism* (oomd under `victim_only`
+     cannot reach the `user.slice` attacker, so it kills what it *can* see) stands regardless.
+   - That oomd killed `starving-watchdog.service` shows `ManagedOOMPreference=avoid` only
+     **deprioritizes** a cgroup — it does **not** exempt it. The watchdog log fired at
+     `age=224s` and, ~45 min later, `age=393s` (past its 200 s cap): these are **two different
+     watchdog instances** re-armed between debugging episodes (a `--collect` transient unit is
+     not auto-restarted after oomd kills it), not one continuous run.
+   - Breadcrumb: `START oomd,none,many,on,victim_only` with no matching `DONE`.
 
-2. **`earlyoom / none / many / on`**
+2. **`earlyoom / none / many / on`** (evidence: `host-dos/breadcrumb-SESSION.txt`)
    - Box unreachable ~10 min; breadcrumb `START earlyoom,none,many,on,na` with no `DONE`.
-   - Host CPU (from the hypervisor) stayed busy (~55–70%), i.e. actively thrashing, not idle;
-     `dmesg` showed the kernel OOM killer reaping `hog_many` children one at a time while they
-     respawned. Recovery required a VM reset.
-   - **Gap:** whether earlyoom's own daemon fired during this window was **not captured** before
-     the reset — the evidence here is the kernel backstop, not earlyoom. The "per-process killer"
-     claim is directly evidenced for the kernel; for earlyoom it rests on the mechanism (earlyoom
-     also kills one process at a time) plus its clean behaviour on the *single*-hog swap=on cells.
+   - Host CPU (from the hypervisor) stayed busy (~55–70%), i.e. actively thrashing, not idle.
+     Recovery required a VM reset.
+   - **Gaps (stated, not hidden):** this cell's **own** `dmesg` and earlyoom journal were **not
+     captured** before the reset — so whether earlyoom's daemon fired here is unknown, and the
+     general kernel-reaps-`hog_many` evidence in `host-dos/dmesg-kernel-reaps-hogs-SESSION.txt`
+     is from an **oomd** episode, not this cell. For `earlyoom` the host-DoS claim therefore
+     rests on the breadcrumb + busy-but-unreachable observation here, plus the mechanism
+     (earlyoom also kills one process at a time) and its clean behaviour on the *single*-hog
+     swap=on cells. It is weaker than the oomd/victim_only case above — said plainly.
 
 Because these runs DoS'd the host, **no clean `time_to_kill_s`, `tokens_per_sec`, or `pgscan`
 was captured** — that is the point of the finding. They are reported here, with the evidence
