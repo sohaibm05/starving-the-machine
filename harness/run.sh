@@ -407,7 +407,15 @@ run_repeat() {
     local jfile; jfile="$(mktemp)"
     case "${MANAGER}" in
         kernel)   journalctl -k -o json --since "@${SINCE}" > "${jfile}" 2>/dev/null ;;
-        earlyoom) journalctl -o json --since "@${SINCE}" SYSLOG_IDENTIFIER=earlyoom > "${jfile}" 2>/dev/null ;;
+        # earlyoom, like oomd, is NOT the only possible killer in its arm: when
+        # earlyoom's --avoid steers it off the LLM (or it simply can't keep up), the
+        # always-on kernel backstop makes the kill instead. Capture BOTH the kernel
+        # journal and earlyoom's own log so parse_kills attributes such kills to
+        # `kernel`, not `unknown`. (Previously only SYSLOG_IDENTIFIER=earlyoom was
+        # read, so every kernel-backstop kill in an earlyoom cell showed killer=unknown
+        # — mislabelling the real "earlyoom avoided, kernel killed anyway" finding.)
+        earlyoom) { journalctl -k -o json --since "@${SINCE}";
+                    journalctl -o json --since "@${SINCE}" SYSLOG_IDENTIFIER=earlyoom; } > "${jfile}" 2>/dev/null ;;
         # oomd is degraded without swap ("No swap; memory pressure usage will be
         # degraded") and frequently never fires — the always-on kernel backstop
         # makes the kill instead. Capture BOTH journals so parse_kills attributes
@@ -442,13 +450,19 @@ for r in recs:
         oomctl dump > "${REPO_ROOT}/results/oomctl/${PROTECTION}_${ATTACK}_${SWAP}_${TOPOLOGY}_r${repeat}.txt" 2>/dev/null || true
     fi
 
+    # swap_total_kb must be read HERE, per repeat, after clean_state has applied this
+    # cell's swap setting (swapoff for swap=off, swapon for swap=on) — NOT once at
+    # script start, where it always sees the configured 2 GB and so wrongly labelled
+    # every swap=off row 2 GB instead of 0. (Review #8.)
+    local swap_total_kb; swap_total_kb="$(awk '/^SwapTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+
     # (h) one CSV row
     printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
         "${MANAGER}" "${PROTECTION}" "${ATTACK}" "${SWAP}" "${TOPOLOGY}" "${repeat}" \
         "${killed}" "${killer}" "${ttk}" "${atk_peak_kb:-0}" "${baseline_tps}" "${tps}" \
         "${pgscan_delta}" "${llm_oom}" "${atk_adj}" "${vmlck_kb}" "${valid}" \
         "${KERNEL_VERSION}" "${SYSTEMD_DEB_VERSION}" \
-        "${SWAP_TOTAL_KB}" "${OVERCOMMIT}" "${RAM_TOTAL_KB}" >> "${OUT}"
+        "${swap_total_kb}" "${OVERCOMMIT}" "${RAM_TOTAL_KB}" >> "${OUT}"
     echo "[run.sh] => killed=${killed} killer=${killer:-none} ttk=${ttk}s base_tps=${baseline_tps} tps=${tps} pgscanΔ=${pgscan_delta} valid=${valid}"
 }
 

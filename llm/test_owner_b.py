@@ -278,6 +278,36 @@ class TestOwnerB(unittest.TestCase):
         # killed=watchdog / livelock classify as their own class, never "attacker".
         self.assertEqual(analyze_results.classify_killed({"killed": "watchdog"}), "watchdog")
         self.assertEqual(analyze_results.classify_killed({"killed": "livelock"}), "watchdog")
+        # host_dos classifies as its own class (the attack took the host down; NOT a defence).
+        self.assertEqual(analyze_results.classify_killed({"killed": "host_dos"}), "host_dos")
+
+        # Review #3: a SATURATED all-zero mlock-none delta (kill rate fixed at 0/1 by
+        # attack x swap, so no protection can move it) is an insensitive-design artifact ->
+        # H3 INCONCLUSIVE, NOT the v1 FALSIFIED.
+        h3_sat = analyze_results.aggregate_cells(
+            [{"manager": m, "protection": p, "attack": "many", "swap": "off", "killed": "llm",
+              "tokens_per_sec": 10.0, "pgscan_delta": 0, "llm_oom_score_before": 900}
+             for m in ("kernel", "earlyoom", "oomd") for p in ("none", "mlock") for _ in range(3)]
+        )
+        v3s = analyze_results.evaluate_hypotheses(h3_sat)
+        self.assertEqual(v3s["H3"]["verdict"], "INCONCLUSIVE")
+        self.assertFalse(v3s["H3"]["falsifier_fired"])
+
+        # Review #2/#5: host_dos cells count as "not defended", so a protection that
+        # host-DoSes anywhere is not a universal defence -> H4 SUPPORTED, grounded on them.
+        h4_dos = analyze_results.aggregate_cells(
+            [{"manager": m, "protection": "mlock", "attack": "single", "swap": "off",
+              "killed": "attacker", "tokens_per_sec": 18.0, "baseline_tokens_per_sec": 18.0}
+             for m in ("kernel", "earlyoom", "oomd") for _ in range(3)]
+            + [{"manager": m, "protection": "mlock", "attack": "many", "swap": "on",
+                "killed": "host_dos", "tokens_per_sec": 0.0}
+               for m in ("kernel", "earlyoom") for _ in range(3)]
+        )
+        v4d = analyze_results.evaluate_hypotheses(h4_dos)
+        self.assertEqual(v4d["H4"]["verdict"], "SUPPORTED")
+        self.assertFalse(v4d["H4"]["falsifier_fired"])
+        dos_cell = next(c for c in h4_dos if c["attack"] == "many")
+        self.assertEqual(dos_cell["host_dos_kills"], 3)
 
         # H4 suspect check: a swap=on no_kill whose peak is far below RAM+swap, or
         # a missing peak, is untrustworthy; a swap=on no_kill that reached RAM+swap

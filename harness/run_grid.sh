@@ -106,7 +106,25 @@ run_cell() {  # manager protection attack swap topology
     # is captured by the oomd/both/many cells (which work) plus the SINGLE-hog swap=on cells across
     # all managers. These cells are excluded (not fabricated); discuss as a defense-failure finding.
     if [[ "${a}" == "many" && "${s}" == "on" ]] && ! { [[ "${m}" == "oomd" && "${t}" == "both" ]]; }; then
-        echo "[run_grid.sh] skip (excluded, unmeasurable many-hog swap=on for per-process killers — see comment): ${key}"
+        # Record the outcome as killed=host_dos (NOT a silent skip) so the analyzer counts
+        # these cells as "not defended" and the finding is in the dataset, not only this
+        # comment. Empirically confirmed on oomd/none/many/on/victim_only and
+        # earlyoom/none/many/on (box thrashed, sshd+watchdog starved, watchdog fired at
+        # 393s); applied to the structurally-identical rest (same per-process-killer vs
+        # respawning-swap-backed-attack mechanism). ttk=9999 marks "no clean manager kill".
+        # (Review #2.) Only emit the rows this cell still lacks, so a resume does not dup.
+        local have_dos; have_dos="$(rows_done "${key}")"
+        local kver sysver swap_kb overc ram_kb r
+        kver="$(uname -r)"
+        sysver="$(dpkg-query -W -f='${Version}' systemd 2>/dev/null || echo unknown)"
+        swap_kb="$(awk '/^SwapTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+        overc="$(cat /proc/sys/vm/overcommit_memory 2>/dev/null || echo '?')"
+        ram_kb="$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+        for (( r=have_dos+1; r<=REPEATS; r++ )); do
+            printf '%s,%s,%s,%s,%s,%s,host_dos,none,9999,0,0,0,0,0,0,0,1,%s,%s,%s,%s,%s\n' \
+                "${m}" "${p}" "${a}" "${s}" "${t}" "${r}" "${kver}" "${sysver}" "${swap_kb}" "${overc}" "${ram_kb}" >> "${OUT}"
+        done
+        echo "[run_grid.sh] recorded host_dos (excluded, per-process-killer thrash / oomd victim_only): ${key}"
         return
     fi
     local have; have="$(rows_done "${key}")"

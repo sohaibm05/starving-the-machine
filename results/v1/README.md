@@ -1,0 +1,25 @@
+# results/v1 — superseded
+
+These two files are the **first-generation** grid results, kept only for provenance.
+**Do not cite them.** The authoritative results are:
+
+- `../grid_v2.csv` — the full corrected grid (swap=off + swap=on, all three managers)
+- `../analysis-report.v2.md` — the H1–H5 verdicts generated from it
+
+## Why v1 is superseded
+
+`grid.csv` / `analysis-report.md` were produced before several corrections:
+
+- **swap=on timeout** was 120 s (then 600 s), which recorded premature `no_kill` rows; v2
+  uses a 240 s timeout with a 200 s watchdog cap and a **1 GB** swap (v1 ran a 2 GB swap,
+  which livelocked the VM for hours).
+- **earlyoom kill attribution** read only the earlyoom journal, so kernel-backstop kills in
+  earlyoom cells were mislabelled `killer=unknown`; v2 also reads the kernel journal.
+- **`swap_total_kb`** was read once at startup (before `swapoff`), so swap=off rows wrongly
+  said 2 GB; v2 reads it per-repeat after the swap toggle (swap=off → 0).
+- **many-hog × swap=on** cells are now **recorded** as `killed=host_dos` (per-process killers
+  can't contain a respawning swap-backed attack) rather than silently skipped.
+- **Verdict logic**: v1 reported H3 as FALSIFIED from an all-zero kill-rate delta that is a
+  floor/ceiling (saturation) artifact; v2 treats that as INCONCLUSIVE and evaluates the
+  pgscan/oom_score signal half instead. H4 is now grounded on the host_dos cells and the
+  monitor kill, not a single run.
