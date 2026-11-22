@@ -353,12 +353,12 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
         ram_kb = c["median_ram_kb"] or RAM_KB_FALLBACK
         return peak < 0.85 * (ram_kb + swap_kb)
     def _defends(cs: list[dict]) -> bool:
-        # A protection "defends" a manager's cells only if the LLM is never killed AND the
-        # host is never DoS'd (host_dos = the attack took the whole host down, i.e. the LLM
-        # went down too — NOT a successful defence). Using host_dos here is the consistent,
-        # cell-level evidence rule across hypotheses (review #5): H4 no longer rests on a
-        # single 1/3 oomd LLM kill, because the many-hog x swap=on host_dos cells show that
-        # NO protection holds there for kernel/earlyoom.
+        # A protection "defends" a manager's cells only if the LLM is never killed AND no
+        # cell is a recorded host_dos (a host-DoS means no manager made a clean kill — it is
+        # NOT a successful defence; whether the LLM itself survived the DoS was not measured).
+        # host_dos_kills is 0 in the committed grid (those cells are excluded, not synthesized),
+        # so in practice this reduces to "no LLM kill"; the clause stays so a genuinely OBSERVED
+        # host_dos row, if ever recorded, is correctly treated as not-defended.
         return all(x["llm_kill_rate"] == 0.0 and x["host_dos_kills"] == 0 for x in cs)
     def _any_suspect(cs: list[dict]) -> bool:
         return any(_timeout_suspect(x) for x in cs)
@@ -445,18 +445,14 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
                     if kill_rate_insensitive else ""
                 )
                 + (
-                    f"Signal-level evidence (the half the kill rate hides): mlock pgscan median "
+                    f"Signal-level evidence: the pgscan half IS measured — mlock pgscan median "
                     f"{int(mlock_pg)} vs none {int(none_pg)} -> mlock {'CUTS' if mlock_cuts_pgscan else 'does not clearly cut'} "
-                    f"the LLM cgroup's pgscan ({'helps hide from oomd' if mlock_cuts_pgscan else 'no clear oomd benefit'}); "
-                    f"mlock LLM oom_score median {int(mlock_os)} vs none {int(none_os)} -> mlock "
-                    f"{'RAISES' if mlock_raises_oom else 'does not raise'} badness "
-                    f"({'more exposed to kernel/earlyoom' if mlock_raises_oom else 'no score change'}). "
-                    + (
-                        "Both directions hold, so the inversion MECHANISM is supported at the signal level "
-                        "even though the saturated kill rate cannot show it."
-                        if inversion_signal else
-                        "Not a clean two-sided inversion on this data (see pgscan/oom_score medians)."
-                    )
+                    f"the LLM cgroup's pgscan ({'helps hide from oomd' if mlock_cuts_pgscan else 'no clear oomd benefit'}). "
+                    f"The oom_score half is UNMEASURED: llm_oom_score is sampled BEFORE the attack (both "
+                    f"mmap and mlock read ~{int(none_os)}, model fully resident), so the during-attack "
+                    f"reclaim divergence H3 predicts (reclaim lowers mmap's score; mlock keeps it high) "
+                    f"cannot appear in this column — it needs a during-watch oom_score sample (see "
+                    f"limitations). So the pgscan-side of the inversion holds; the score-side is untested."
                 )
             ),
         },
@@ -475,16 +471,21 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
                     if candidate_prot else ""
                 )
                 + (
-                    f" The verdict rests mainly on the {n_host_dos} host_dos outcome(s) — many-hog x "
-                    f"swap=on, where NO protection (mlock/memory_min/oom_score_adj/avoid) holds for the "
-                    f"per-process killers — plus the oomd default-ignored LLM kill; it is not resting on "
-                    f"a single run."
-                    if n_host_dos else ""
+                    f" Rests on MEASURED kills: every candidate protection has at least one "
+                    f"manager/config where the LLM is killed (notably the swap=off many-hog cells), "
+                    f"including the oomd default-ignored LLM kill under oom_score_adj (1/3). "
                 )
                 + (
-                    f" Note: oomd also killed the security MONITOR in {n_monitor_kills} run(s) (CLAUDE.md's "
-                    f"'blinds the defense' case) — a non-LLM victim the kill-rate column alone hides."
+                    f"oomd also killed the security MONITOR in {n_monitor_kills} run(s) (CLAUDE.md's "
+                    f"'blinds the defense' case) — a non-LLM victim the kill-rate column alone hides. "
                     if n_monitor_kills else ""
+                )
+                + (
+                    f"The many-hog x swap=on cells for the per-process killers are EXCLUDED (unmeasurable "
+                    f"host-DoS) and reported QUALITATIVELY in results/control/host-dos-finding.md with "
+                    f"their evidence — they are NOT counted as data points here."
+                    if n_host_dos == 0 else
+                    f"(Includes {n_host_dos} recorded host_dos outcome(s).)"
                 )
             ),
         },

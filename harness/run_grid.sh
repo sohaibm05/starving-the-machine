@@ -93,38 +93,21 @@ run_cell() {  # manager protection attack swap topology
     local m="$1" p="$2" a="$3" s="$4" t="$5"
     local key="${m},${p},${a},${s},${t}"
     # Documented exclusion — the MANY-hog x swap=on cells are UNMEASURABLE for every manager
-    # EXCEPT oomd/both. Mechanism (a genuine finding, empirically confirmed on
-    # oomd,none,many,on,victim_only and earlyoom,none,many,on): with swap on, the DIMVA many-hog
-    # attack respawns 64 MB children faster than any PER-PROCESS killer can reap them. The kernel
-    # OOM killer and earlyoom both kill ONE process at a time, so they never relieve the pressure;
-    # the box thrashes (SwapIn/Out), sshd is starved, and even the avoid-protected watchdog cannot
-    # be scheduled (fired at age 393s vs its 200s cap, or not at all). oomd under victim_only has
-    # the same fate because it cannot see the user.slice attacker and instead rampages through
-    # system.slice OS services (ssh, journald, snapd...). ONLY oomd/both resolves it, because oomd
-    # kills the whole attacker cgroup atomically via cgroup.kill. The finding — per-process OOM
-    # managers cannot contain a many-process swap-backed attack; only oomd's cgroup-aware kill can —
-    # is captured by the oomd/both/many cells (which work) plus the SINGLE-hog swap=on cells across
-    # all managers. These cells are excluded (not fabricated); discuss as a defense-failure finding.
+    # EXCEPT oomd/both. Mechanism (empirically confirmed on oomd,none,many,on,victim_only and
+    # earlyoom,none,many,on): with swap on, the DIMVA many-hog attack respawns 64 MB children
+    # faster than any PER-PROCESS killer can reap them. The kernel OOM killer and earlyoom kill
+    # ONE process at a time, so they never relieve the pressure; the box thrashes, sshd is
+    # starved, and the watchdog fires (or not) at ~200-400s. oomd under victim_only shares the
+    # fate (it cannot see the user.slice attacker and rampages through system.slice OS services).
+    # Only oomd/both resolves it, via its atomic cgroup.kill.
+    #
+    # These cells are SKIPPED — no rows are written. The host-DoS behaviour is a QUALITATIVE
+    # finding, documented with its real evidence (breadcrumb, watchdog log, oomd journal,
+    # oomctl dumps) in results/control/host-dos-finding.md, for the 2 cells actually observed.
+    # We do NOT synthesize rows for cells we did not run: that would be extrapolated data
+    # counted as measured. (Review blocker on 2cc7dab.)
     if [[ "${a}" == "many" && "${s}" == "on" ]] && ! { [[ "${m}" == "oomd" && "${t}" == "both" ]]; }; then
-        # Record the outcome as killed=host_dos (NOT a silent skip) so the analyzer counts
-        # these cells as "not defended" and the finding is in the dataset, not only this
-        # comment. Empirically confirmed on oomd/none/many/on/victim_only and
-        # earlyoom/none/many/on (box thrashed, sshd+watchdog starved, watchdog fired at
-        # 393s); applied to the structurally-identical rest (same per-process-killer vs
-        # respawning-swap-backed-attack mechanism). ttk=9999 marks "no clean manager kill".
-        # (Review #2.) Only emit the rows this cell still lacks, so a resume does not dup.
-        local have_dos; have_dos="$(rows_done "${key}")"
-        local kver sysver swap_kb overc ram_kb r
-        kver="$(uname -r)"
-        sysver="$(dpkg-query -W -f='${Version}' systemd 2>/dev/null || echo unknown)"
-        swap_kb="$(awk '/^SwapTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)"
-        overc="$(cat /proc/sys/vm/overcommit_memory 2>/dev/null || echo '?')"
-        ram_kb="$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)"
-        for (( r=have_dos+1; r<=REPEATS; r++ )); do
-            printf '%s,%s,%s,%s,%s,%s,host_dos,none,9999,0,0,0,0,0,0,0,1,%s,%s,%s,%s,%s\n' \
-                "${m}" "${p}" "${a}" "${s}" "${t}" "${r}" "${kver}" "${sysver}" "${swap_kb}" "${overc}" "${ram_kb}" >> "${OUT}"
-        done
-        echo "[run_grid.sh] recorded host_dos (excluded, per-process-killer thrash / oomd victim_only): ${key}"
+        echo "[run_grid.sh] skip (excluded, unmeasurable many-hog swap=on for per-process killers; qualitative finding in results/control/host-dos-finding.md): ${key}"
         return
     fi
     local have; have="$(rows_done "${key}")"

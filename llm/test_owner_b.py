@@ -309,6 +309,21 @@ class TestOwnerB(unittest.TestCase):
         dos_cell = next(c for c in h4_dos if c["attack"] == "many")
         self.assertEqual(dos_cell["host_dos_kills"], 3)
 
+        # Review blocker (2cc7dab): rows marked valid=0 — e.g. unobserved/synthesized cells —
+        # must be DROPPED by load_rows BEFORE aggregation, so they never enter any rate or
+        # denominator. (The committed grid writes no rows for unrun cells; this guards the rule.)
+        vz = self.tmp / "valid_zero.csv"
+        with open(vz, "w", encoding="utf-8", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=["manager", "protection", "attack", "swap", "topology", "killed", "valid", "tokens_per_sec"])
+            w.writeheader()
+            w.writerow({"manager": "kernel", "protection": "none", "attack": "many", "swap": "off", "topology": "na", "killed": "llm", "valid": "1", "tokens_per_sec": "10"})
+            w.writerow({"manager": "kernel", "protection": "none", "attack": "many", "swap": "off", "topology": "na", "killed": "host_dos", "valid": "0", "tokens_per_sec": "0"})
+        vz_cells = analyze_results.aggregate_cells(analyze_results.load_rows([vz]))
+        self.assertEqual(len(vz_cells), 1)
+        self.assertEqual(vz_cells[0]["n_runs"], 1)            # the valid=0 row is excluded
+        self.assertEqual(vz_cells[0]["host_dos_kills"], 0)    # ...and never counted as an outcome
+        self.assertEqual(vz_cells[0]["llm_kill_rate"], 1.0)
+
         # H4 suspect check: a swap=on no_kill whose peak is far below RAM+swap, or
         # a missing peak, is untrustworthy; a swap=on no_kill that reached RAM+swap
         # with another manager actually killing elsewhere is trustworthy.

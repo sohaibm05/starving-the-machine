@@ -16,7 +16,15 @@ These two files are the **first-generation** grid results, kept only for provena
 - **earlyoom kill attribution** read only the earlyoom journal, so kernel-backstop kills in
   earlyoom cells were mislabelled `killer=unknown`; v2 also reads the kernel journal.
 - **`swap_total_kb`** was read once at startup (before `swapoff`), so swap=off rows wrongly
-  said 2 GB; v2 reads it per-repeat after the swap toggle (swap=off → 0).
+  said 2 GB; v2 reads it per-repeat after the swap toggle (swap=off → 0). NB: the existing
+  swap=off rows in `grid_v2.csv` were **corrected in place** (set to 0) rather than re-run,
+  since the value is a fixed control the swap-toggle determines; only the kill-attribution
+  and timing cells were re-run.
+- **Controls to state in the report:** `vm.overcommit_memory=1` (fixed); swap=on uses a
+  **1 GB** active swap with a **240 s** per-run timeout and a **200 s** watchdog cap, whereas
+  the swap=off half had a **2 GB** swap file configured (disabled during the run). The swap=on
+  cells therefore use a smaller swap than the original 2 GB design — a deliberate control
+  change (a 2 GB swap livelocked the VM); the report should say so.
 - **many-hog × swap=on** cells are now **recorded** as `killed=host_dos` (per-process killers
   can't contain a respawning swap-backed attack) rather than silently skipped.
 - **Verdict logic**: v1 reported H3 as FALSIFIED from an all-zero kill-rate delta that is a
