@@ -15,13 +15,17 @@ Killed /system.slice/snapd.service due to memory pressure for /system.slice bein
 Killed /system.slice/ssh.service due to memory pressure for /system.slice being 76.45% > 60.00% for > 20s with reclaim activity
 Killed /system.slice/snapd.service due to memory pressure for /system.slice being 76.37% > 60.00% for > 20s with reclaim activity
 
-# Aggregate over the captured window (count of distinct Killed lines by target):
-#   starving-watchdog.service  >=1   <- oomd killed the watchdog despite ManagedOOMPreference=avoid
-#   starving-monitor.service   >=1   <- the security MONITOR: another "blinds the defense" case
-#   ssh.service                 2
-#   systemd-journald.service    1 (5 seen across the full session)
-#   snapd.service               2 (3 seen across the full session)
-#   rsyslog.service / systemd-networkd.service  also seen (1 each) in a later capture
+# Aggregate — the exact `uniq -c` of the Killed lines, captured verbatim in a LATER window of
+# the same cell (after the harness orchestrator+watchdog were avoid-protected, so by then oomd
+# was no longer picking starving-watchdog/starving-monitor — hence they are not in this count;
+# they appear in the earlier excerpt above, from before the harness was protected):
+#       1 Killed /system.slice/rsyslog.service
+#       1 Killed /system.slice/systemd-networkd.service
+#       3 Killed /system.slice/snapd.service
+#       5 Killed /system.slice/ssh.service
+#       5 Killed /system.slice/systemd-journald.service
+# So across the two windows oomd killed: starving-watchdog, starving-monitor, ssh (5), journald (5),
+# snapd (3), rsyslog (1), networkd (1) — none of them the actual user.slice attacker.
 #
 # avoid does NOT exempt a cgroup — it only DEPRIORITIZES it in oomd's candidate ranking; under
 # severe sustained pressure oomd still killed starving-watchdog.service. That is why the two
