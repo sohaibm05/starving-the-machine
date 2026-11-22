@@ -64,7 +64,10 @@ fi
 MANAGERS=(kernel earlyoom oomd)
 PROTECTIONS=(none oom_score_adj avoid memory_min mlock)
 ATTACKS=(single many)
-SWAPS=(off on)
+# SWAPS_OVERRIDE lets a run be scoped to one swap setting, e.g. SWAPS_OVERRIDE=off
+# to resume only the swap=off half (swap=on cells can livelock the VM and are run
+# separately). Decisive cells are already swap=off, so this only narrows the sweep.
+SWAPS=(${SWAPS_OVERRIDE:-off on})
 oomd_topos() { if [[ "${TRIM_TOPOLOGY}" == "1" ]]; then echo both; else echo victim_only both; fi; }
 
 applies() {  # manager protection -> 0 if the combo is valid
@@ -93,8 +96,12 @@ run_cell() {  # manager protection attack swap topology
     [[ "${DRY_RUN}" == "1" ]] && return
     local topo_arg=()
     [[ "${t}" != "na" ]] && topo_arg=(--topology "${t}")
+    # Persistent breadcrumb (disk-backed, survives a VM reset — unlike the tmpfs
+    # log): if a cell hangs the VM, the last START with no DONE names the culprit.
+    echo "$(date +%s) START ${key}" >> /opt/starving-grid-breadcrumb.log 2>/dev/null || true
     "${SCRIPT_DIR}/run.sh" --manager "${m}" --protection "${p}" --attack "${a}" \
         --swap "${s}" "${topo_arg[@]}" --repeats "${need}" --timeout "${TIMEOUT}" --out "${OUT}"
+    echo "$(date +%s) DONE  ${key}" >> /opt/starving-grid-breadcrumb.log 2>/dev/null || true
 }
 
 # --- Decisive cells first: the clearest manager contrast (single hog, swap off),
