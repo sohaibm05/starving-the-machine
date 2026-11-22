@@ -20,6 +20,8 @@ attacker, and instead kills `system.slice` members).
 
 These two cells were run and observed to DoS the host. The box became unreachable
 (SSH banner-exchange timeouts) for several minutes; the run did not produce a CSV row.
+Raw excerpts are in **`host-dos/`** (session-recorded; the tmpfs/dmesg/volatile-journal
+originals were lost to the subsequent VM resets — see `host-dos/README.md`).
 
 1. **`oomd / none / many / on / victim_only`**
    - Watchdog log (`/run/starving-watchdog.log`) fired twice:
@@ -28,7 +30,11 @@ These two cells were run and observed to DoS the host. The box became unreachabl
    - `journalctl -u systemd-oomd` over the run window showed oomd killing **system.slice OS
      services** under the global pressure it could not trace to `user.slice`:
      `ssh.service` (×5), `systemd-journald.service` (×5), `snapd.service` (×3),
-     `rsyslog.service`, `systemd-networkd.service`. Load reached ~30.
+     `rsyslog.service`, `systemd-networkd.service`. Load reached ~30. This is **partly a setup
+     artifact**: the harness sets `ManagedOOMMemoryPressure=kill` on the whole of `system.slice`,
+     so oomd's victim set includes OS services; a tighter design would scope oomd to a dedicated
+     sub-slice holding only the LLM + monitor. The *mechanism* (oomd under `victim_only` cannot
+     reach the `user.slice` attacker) stands regardless.
    - Breadcrumb (`/opt/starving-grid-breadcrumb.log`): `START` with no matching `DONE`.
 
 2. **`earlyoom / none / many / on`**
@@ -36,6 +42,10 @@ These two cells were run and observed to DoS the host. The box became unreachabl
    - Host CPU (from the hypervisor) stayed busy (~55–70%), i.e. actively thrashing, not idle;
      `dmesg` showed the kernel OOM killer reaping `hog_many` children one at a time while they
      respawned. Recovery required a VM reset.
+   - **Gap:** whether earlyoom's own daemon fired during this window was **not captured** before
+     the reset — the evidence here is the kernel backstop, not earlyoom. The "per-process killer"
+     claim is directly evidenced for the kernel; for earlyoom it rests on the mechanism (earlyoom
+     also kills one process at a time) plus its clean behaviour on the *single*-hog swap=on cells.
 
 Because these runs DoS'd the host, **no clean `time_to_kill_s`, `tokens_per_sec`, or `pgscan`
 was captured** — that is the point of the finding. They are reported here, with the evidence

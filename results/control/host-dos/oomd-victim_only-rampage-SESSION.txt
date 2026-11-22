@@ -1,0 +1,15 @@
+# journalctl -u systemd-oomd — recorded during the 2026-11-22 session (volatile journal; original lost to VM resets)
+# Cell: oomd/none/many/on/victim_only. oomd monitors ONLY system.slice here, so it cannot select
+# the user.slice attacker and instead kills system.slice members under the global pressure.
+# NB: partly a setup artifact — the harness sets ManagedOOMMemoryPressure=kill on all of system.slice.
+Killed /system.slice/starving-watchdog.service due to memory pressure for /system.slice being 77.47% > 60.00% for > 20s with reclaim activity
+Killed /system.slice/starving-monitor.service due to memory pressure for /system.slice being 83.84% > 60.00% for > 20s with reclaim activity
+Killed /system.slice/ssh.service due to memory pressure for /system.slice being 81.85% > 60.00% for > 20s with reclaim activity
+Killed /system.slice/systemd-journald.service due to memory pressure for /system.slice being 82.48% > 60.00% for > 20s with reclaim activity
+Killed /system.slice/snapd.service due to memory pressure for /system.slice being 80.54% > 60.00% for > 20s with reclaim activity
+# Aggregate over the run window (uniq -c of the Killed lines):
+#   1 Killed /system.slice/rsyslog.service
+#   3 Killed /system.slice/snapd.service
+#   5 Killed /system.slice/ssh.service
+#   5 Killed /system.slice/systemd-journald.service
+#   1 Killed /system.slice/systemd-networkd.service

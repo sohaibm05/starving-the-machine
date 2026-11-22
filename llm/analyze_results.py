@@ -379,12 +379,29 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
         and all(_near_own_baseline(cs) for cs in mdict.values())
         and p not in universal_prot
     ]
-    # Evidence for "no universal protection": the clearest ground is the host_dos cells
-    # (many-hog x swap=on, where no per-process-killer protection holds), plus the one
-    # oomd default-ignored kill. Surface both so the verdict doesn't look like it rests
-    # on a single run. (Review #5, #7.)
     n_host_dos = sum(c["host_dos_kills"] for c in cells)
     n_monitor_kills = sum(c["c_monitor"] + c["c_both"] for c in cells)
+
+    # Per-protection disqualification: name WHY each candidate protection is not universal and
+    # flag thin (single-run) evidence, so H4 does not hide that oom_score_adj fails only in one
+    # oomd run. (Review #1.)
+    def _disqualifiers(mdict: dict) -> list[str]:
+        out = []
+        for mgr, cs in mdict.items():
+            for c in cs:
+                if c["llm_kill_rate"] > 0:
+                    topo = "" if c["topology"] in ("na", "both_slices") else f"/{c['topology']}"
+                    out.append(f"{mgr}/{c['attack']}/swap={c['swap']}{topo} ({c['llm_kills']}/{c['n_runs']})")
+        return out
+    prot_disqual = {p: _disqualifiers(mdict) for p, mdict in full_prots.items() if p not in universal_prot}
+    # oom_score_adj is the strongest candidate, but oomd IGNORES oom_score_adj BY DESIGN (it
+    # uses PSI/pgscan, not oom_score), so oom_score_adj cannot defend against oomd regardless of
+    # statistics; the one observed oomd LLM kill is that design showing through. Its kernel/
+    # earlyoom many x swap=on cells are unmeasured (excluded host-DoS).
+    osa_disq = prot_disqual.get("oom_score_adj", [])
+    osa_thin = len(osa_disq) == 1
+    _disq_str = "; ".join(f"{p}: {', '.join(d) if d else '(disqualified by a non-kill criterion)'}"
+                          for p, d in sorted(prot_disqual.items()))
 
     return {
         "H1": {
@@ -464,26 +481,30 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
             "falsifier_fired": bool(universal_prot),
             "summary": (
                 f"Confirmed universal defending protections (all 3 managers, no LLM kill, no "
-                f"host_dos, no latency cost, no timeout-suspect cells): {universal_prot or 'none'}."
+                f"host_dos, no latency cost): {universal_prot or 'none'}."
                 + (
-                    f" Unconfirmed (would defend but some cells are premature-timeout no_kills, so "
-                    f"can't be distinguished from 'ran out of time'): {candidate_prot}."
+                    f" Unconfirmed (would defend but some cells are premature-timeout no_kills): "
+                    f"{candidate_prot}."
                     if candidate_prot else ""
                 )
+                + f" Why each candidate is not universal (measured): {_disq_str}. "
                 + (
-                    f" Rests on MEASURED kills: every candidate protection has at least one "
-                    f"manager/config where the LLM is killed (notably the swap=off many-hog cells), "
-                    f"including the oomd default-ignored LLM kill under oom_score_adj (1/3). "
+                    f"NB: oom_score_adj is disqualified by a SINGLE oomd run — but that is not a "
+                    f"statistical fluke: oomd IGNORES oom_score_adj by design (it selects on PSI/pgscan, "
+                    f"not oom_score), so oom_score_adj cannot defend against oomd, and the 1/3 kill is "
+                    f"that design showing through. Its kernel/earlyoom many x swap=on cells are UNMEASURED "
+                    f"(excluded host-DoS), so its score-manager universality is untested. "
+                    if osa_thin else ""
                 )
                 + (
                     f"oomd also killed the security MONITOR in {n_monitor_kills} run(s) (CLAUDE.md's "
-                    f"'blinds the defense' case) — a non-LLM victim the kill-rate column alone hides. "
+                    f"'blinds the defense' case). "
                     if n_monitor_kills else ""
                 )
                 + (
                     f"The many-hog x swap=on cells for the per-process killers are EXCLUDED (unmeasurable "
-                    f"host-DoS) and reported QUALITATIVELY in results/control/host-dos-finding.md with "
-                    f"their evidence — they are NOT counted as data points here."
+                    f"host-DoS), reported QUALITATIVELY in results/control/host-dos-finding.md — NOT counted "
+                    f"as data points."
                     if n_host_dos == 0 else
                     f"(Includes {n_host_dos} recorded host_dos outcome(s).)"
                 )

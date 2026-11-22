@@ -1,0 +1,6 @@
+# /run/starving-watchdog.log — recorded during the 2026-11-22 session (tmpfs; original lost to VM resets)
+# Cell: oomd/none/many/on/victim_only. The watchdog (system.slice, ManagedOOMPreference=avoid,
+# OOMScoreAdjust=-900, CPUWeight=1000) had to force-kill the attacker scope; the second fire at
+# age=393s (vs its 200s cap) shows even the protected watchdog was starved by the thrash.
+1795337021 08:43:41 WATCHDOG killed starving-attacker.scope age=224s cap=200s (livelock guard)
+1795339733 09:28:53 WATCHDOG killed starving-attacker.scope age=393s cap=200s (livelock guard)
