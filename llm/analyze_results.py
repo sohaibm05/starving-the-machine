@@ -358,8 +358,10 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
         # NOT a successful defence; whether the LLM itself survived the DoS was not measured).
         # host_dos_kills is 0 in the committed grid (those cells are excluded, not synthesized),
         # so in practice this reduces to "no LLM kill"; the clause stays so a genuinely OBSERVED
-        # host_dos row, if ever recorded, is correctly treated as not-defended.
-        return all(x["llm_kill_rate"] == 0.0 and x["host_dos_kills"] == 0 for x in cs)
+        # host_dos row, if ever recorded, is correctly treated as not-defended. A watchdog rescue
+        # is also NOT a defence (the manager failed; the harness had to intervene), so exclude
+        # watchdog_kills too (review #9 — does not change any current verdict).
+        return all(x["llm_kill_rate"] == 0.0 and x["host_dos_kills"] == 0 and x["watchdog_kills"] == 0 for x in cs)
     def _any_suspect(cs: list[dict]) -> bool:
         return any(_timeout_suspect(x) for x in cs)
 

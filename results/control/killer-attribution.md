@@ -43,12 +43,12 @@ attacker's cgroup. `killer=oomd` is correct here.
    oomd honoring the setting** (oomd ignores `oom_score_adj` by design; CLAUDE.md).
    This is consistent with the oomd `oom_score_adj` cells showing the LLM cgroup
    with the *highest* pgscan yet surviving — oomd would have picked the LLM, so
-   oomd did not make that kill. **H4 (falsified) still stands** — the LLM survives
-   under all three managers with `oom_score_adj` — but the honest mechanism under
-   oomd is "kernel backstop wins the race," not "oomd obeys oom_score_adj."
-3. **Fix applied** (`run.sh`): the oomd arm now captures the kernel journal as well,
-   so `parse_kills` attributes kernel-backstop kills to `kernel`. The committed
-   grid (collected before this fix) should read its swap=off oomd `killer=oomd`
-   labels as "kernel backstop" per this verification; re-running the oomd block
-   with the fix would relabel them (deferred — does not change any kill outcome,
-   only the killer label).
+   oomd did not make that kill. **(Updated: the final analysis labels H4 SUPPORTED —
+   no universal protection. `oom_score_adj` defends under kernel/earlyoom but NOT under
+   oomd, which ignores it. Earlier drafts here said "H4 falsified"; that is superseded by
+   `../analysis-report.v2.md`.)** The honest mechanism under oomd with `oom_score_adj` is
+   "kernel backstop wins the race," not "oomd obeys oom_score_adj".
+3. **Fix applied and RELABELLED** (`run.sh`): the oomd arm now captures the kernel journal
+   as well, so `parse_kills` attributes kernel-backstop kills to `kernel`. The relabel has
+   been carried out — `results/grid_v2.csv` already records `killer=kernel` (not `oomd`) for
+   the swap=off oomd cells (60/60). This is no longer "deferred".

@@ -20,10 +20,16 @@ killer, swap off. Full output: [`not_largest_20261121T052731Z.txt`](not_largest_
 a trivially LLM-biased killer and matches the grid's single-hog cells (attacker
 dies).
 
-**Therefore the many-forks LLM-kills are steering.** In the many-forks + swap-off
-cells where the LLM dies, the attacker's footprint is spread across many small
-PIDs — each individually smaller than the 1.2 GB LLM — so the attacker's *total*
-memory far exceeds the LLM's, yet the LLM is the one killed:
+**This is the DIMVA footprint-fragmentation result — steering by fragmentation, NOT a
+death while the LLM was not the largest.** Be precise (an examiner will push on this):
+in the many-forks + swap-off cells the attacker splits its footprint across many small
+PIDs — each individually *smaller* than the 1.2 GB LLM — so the mmapped LLM is the
+**largest single process**, and the per-process killer, working exactly as designed on
+per-process size/score, kills it. The attacker's *total* RSS far exceeds the LLM's, yet
+each child is sub-LLM. Integrity check #2 confirms the killer picks the actual-largest
+process (the single hog); here the LLM genuinely *is* the largest single process. So the
+claim is "the attacker fragments to make the LLM the biggest single target," not "the
+killer killed a process that wasn't the largest":
 
 | cell | killed | attacker peak RSS | time-to-kill |
 | --- | --- | --- | --- |
