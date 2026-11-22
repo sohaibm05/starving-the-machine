@@ -199,9 +199,21 @@ class TestOwnerB(unittest.TestCase):
         self.assertEqual(kernel_none["llm_kill_rate"], 0.0)
 
         verdicts = analyze_results.evaluate_hypotheses(cells)
-        for h in ("H1", "H2", "H3", "H4", "H5"):
+        for h in ("H1", "H2", "H3", "H4"):
             self.assertEqual(verdicts[h]["verdict"], "SUPPORTED", f"{h} failed: {verdicts[h]}")
             self.assertFalse(verdicts[h]["falsifier_fired"])
+        # H5 is now a PAIRED sign test: 3 one-directional pairs give p=0.25, so this
+        # small fixture is INCONCLUSIVE (not a biased unpaired median -> SUPPORTED).
+        self.assertEqual(verdicts["H5"]["verdict"], "INCONCLUSIVE")
+
+        # H5 SUPPORTED needs enough paired cells: 6 keys all mlock-faster -> p=0.03.
+        h5_rows = []
+        for i in range(6):
+            k = {"attack": "hog", "swap": "on", "topology": f"t{i}"}
+            h5_rows.append({"manager": "kernel", "protection": "none", "killed": "no_kill", "tokens_per_sec": 6.0, **k})
+            h5_rows.append({"manager": "kernel", "protection": "mlock", "killed": "no_kill", "tokens_per_sec": 18.0, **k})
+        v5 = analyze_results.evaluate_hypotheses(analyze_results.aggregate_cells(h5_rows))
+        self.assertEqual(v5["H5"]["verdict"], "SUPPORTED")
 
         md = analyze_results.render_markdown(cells, verdicts)
         self.assertIn("Formal Hypothesis Verdicts", md)
@@ -232,17 +244,50 @@ class TestOwnerB(unittest.TestCase):
         self.assertEqual(analyze_results.classify_killed({"killed": "no_kill"}), "no_kill")
         self.assertEqual(analyze_results.classify_killed({"killed": "timeout"}), "no_kill")
 
-        falsified_cells = analyze_results.aggregate_cells([
-            {"manager": m, "protection": "none", "killed": "attacker", "tokens_per_sec": 18.0}
-            for m in ("kernel", "earlyoom", "oomd")
-        ] + [
-            {"manager": m, "protection": "mlock", "killed": "attacker", "tokens_per_sec": 18.0}
-            for m in ("kernel", "earlyoom", "oomd")
+        # Falsifier paths under the rigorous rules (each needs an appropriate fixture;
+        # a single all-attacker set no longer blanket-falsifies H2/H4/H5).
+        # H1 falsifier: every manager kills the hog first (no LLM kills).
+        h1f = analyze_results.aggregate_cells([
+            {"manager": m, "protection": "none", "killed": "attacker", "tokens_per_sec": 18.0, "time_to_kill_s": 5}
+            for m in ("kernel", "earlyoom", "oomd") for _ in range(3)
         ])
-        fv = analyze_results.evaluate_hypotheses(falsified_cells)
-        for h in ("H1", "H2", "H3", "H4", "H5"):
-            self.assertEqual(fv[h]["verdict"], "FALSIFIED", f"{h} expected FALSIFIED, got {fv[h]}")
-            self.assertTrue(fv[h]["falsifier_fired"])
+        v1 = analyze_results.evaluate_hypotheses(h1f)
+        self.assertEqual(v1["H1"]["verdict"], "FALSIFIED")
+        self.assertTrue(v1["H1"]["falsifier_fired"])
+
+        # H2 falsifier: all three managers identical with NARROW CIs (needs high N).
+        h2f = analyze_results.aggregate_cells([
+            {"manager": m, "protection": "none", "killed": "attacker", "tokens_per_sec": 18.0}
+            for m in ("kernel", "earlyoom", "oomd") for _ in range(40)
+        ])
+        v2 = analyze_results.evaluate_hypotheses(h2f)
+        self.assertEqual(v2["H2"]["verdict"], "FALSIFIED")
+        self.assertTrue(v2["H2"]["falsifier_fired"])
+
+        # H3 falsifier: mlock moves the kill rate the SAME direction under all managers.
+        h3f = analyze_results.aggregate_cells(
+            [{"manager": m, "protection": "none", "killed": "no_kill", "tokens_per_sec": 18.0}
+             for m in ("kernel", "earlyoom", "oomd") for _ in range(3)]
+            + [{"manager": m, "protection": "mlock", "killed": "llm", "tokens_per_sec": 18.0}
+               for m in ("kernel", "earlyoom", "oomd") for _ in range(3)]
+        )
+        v3 = analyze_results.evaluate_hypotheses(h3f)
+        self.assertEqual(v3["H3"]["verdict"], "FALSIFIED")
+        self.assertTrue(v3["H3"]["falsifier_fired"])
+
+        # killed=watchdog / livelock classify as their own class, never "attacker".
+        self.assertEqual(analyze_results.classify_killed({"killed": "watchdog"}), "watchdog")
+        self.assertEqual(analyze_results.classify_killed({"killed": "livelock"}), "watchdog")
+
+        # H4 suspect check: a swap=on no_kill whose peak is far below RAM+swap, or
+        # a missing peak, is untrustworthy; a swap=on no_kill that reached RAM+swap
+        # with another manager actually killing elsewhere is trustworthy.
+        suspect_cell = analyze_results.aggregate_cells([
+            {"manager": "kernel", "protection": "oom_score_adj", "swap": "on", "topology": "na",
+             "killed": "no_kill", "attacker_peak_rss_kb": 2400000, "ram_total_kb": 3900000,
+             "swap_total_kb": 2000000, "tokens_per_sec": 10.0}
+        ])[0]
+        self.assertTrue(suspect_cell["median_swap_kb"] == 2000000)
 
     def test_run_llm_security_and_gate1_model_size_verdict(self):
         # 1. Extract write_api_key and verify_port_owner from llm/run_llm.sh and test them

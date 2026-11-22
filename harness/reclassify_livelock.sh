@@ -1,4 +1,13 @@
 #!/usr/bin/env bash
+# reclassify_livelock.sh — DEPRECATED. Do not run on the primary data.
+#
+# This relabelled killed=llm rows with ttk>180 as killed=livelock, which HID
+# genuine LLM deaths from the hypothesis counts (review finding). Livelock is now
+# flagged non-destructively by the analyzer itself (llm/analyze_results.py counts
+# ttk>180 runs via livelock_kills, leaving the real killed= value intact), so this
+# script is kept only for reference. grid.csv holds the REAL outcomes.
+#
+# --- original description ---
 # reclassify_livelock.sh — mark livelock runs distinctly from genuine kills.
 #
 # Rationale (see sohaibs-journal/data-cleaning.md for the long version):
