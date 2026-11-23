@@ -111,14 +111,11 @@ def aggregate_cells(rows: list[dict]) -> list[dict]:
         c_llm = sum(1 for o in outcomes if o == "llm")
         c_both = sum(1 for o in outcomes if o == "both")
         c_monitor = sum(1 for o in outcomes if o == "monitor")
-        # Livelock-grade runs, counted data-drivenly as time_to_kill_s > 180 (the
-        # watchdog hardcap) rather than from a relabel. Works on the raw outcomes
-        # (where these rows are still killed=llm) so livelock LLM deaths are flagged
-        # WITHOUT being hidden from the hypothesis counts.
-        live_kills = sum(
-            1 for r in grp
-            if to_float(get_col(r, "time_to_kill_s", "time_to_kill", "ttk_s")) > 180
-        )
+        # Livelock-grade runs: the manager could not make a clean kill and the harness had to
+        # step in (killed=watchdog) or the host was DoS'd (killed=host_dos). This is now keyed on
+        # the OUTCOME, not on time_to_kill_s > 180 — the old ttk heuristic misfired on genuine
+        # swap=on kills, which legitimately land at ~188-192s (review #7).
+        live_kills = sum(1 for o in outcomes if o in ("watchdog", "host_dos"))
         ci_low, ci_high = wilson_ci(llm_kills, n)
 
         ttk = [to_float(get_col(r, "time_to_kill_s", "time_to_kill", "ttk_s")) for r, o in zip(grp, outcomes) if o != "no_kill" and to_float(get_col(r, "time_to_kill_s", "time_to_kill", "ttk_s")) > 0]
@@ -173,7 +170,7 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     swap_on_llm_desc = "; ".join(
         f"{c['manager']}/{c['protection']}/{c['attack']}/{c['topology']}"
         f" (n={c['llm_kills']}, ttk~{c['median_time_to_kill_s']}s"
-        f"{', livelock-grade' if c['median_time_to_kill_s'] > 180 else ''})"
+        f"{', watchdog/host-DoS-grade' if (c['watchdog_kills'] + c['host_dos_kills']) > 0 else ''})"
         for c in sorted(swap_on_llm, key=lambda c: -c["median_time_to_kill_s"])
     ) or "none"
     # Default-config (protection=none) swap=on LLM kills — only these belong to H1's
@@ -203,17 +200,17 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     ]
     topo_spreads.sort(key=lambda s: s[0], reverse=True)
     max_topo = topo_spreads[0] if topo_spreads else None
-    # Require a difference beyond N=3 noise, not any float difference. Default rates
+    # Require a difference beyond N=5 noise, not any float difference. Default rates
     # must differ by a clear margin (a proper per-manager CI test is a noted
     # limitation; 0.25 is a crude stand-in), and a topology swing counts only if it
-    # is a majority flip (>=0.5) rather than a single noisy run (e.g. the 0.333 swing
-    # is 1/3 runs, 95% CI 0.06-0.79 — not decisive on its own).
+    # is a majority flip (>=0.5) rather than a single noisy run (at N=5 a single-run
+    # swing is 0.2, with a wide Wilson CI — not decisive on its own).
     rate_gap = (max(mgr_means.values()) - min(mgr_means.values())) if mgr_means else 0.0
     rates_differ = rate_gap >= 0.25
     topo_differs = bool(max_topo) and max_topo[0] >= 0.5
     h2_differs = (rates_differ or topo_differs) if len(mgr_means) >= 2 else False
     # The "all three identical" falsifier can only fire if we have the power to show
-    # identity: narrow, overlapping default-rate CIs. At N=3 the Wilson CIs are wide,
+    # identity: narrow, overlapping default-rate CIs. At N=5 the Wilson CIs are wide,
     # so it cannot fire — compute it, don't hardcode False (review A4).
     _def_ci_narrow = bool(defaults) and all((c["ci95_high"] - c["ci95_low"]) < 0.2 for c in defaults)
     h2_falsifier = (not h2_differs) and _def_ci_narrow and (rate_gap < 0.1)
@@ -263,6 +260,10 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     none_os, mlock_os = _med(none_cells, "median_llm_oom_score"), _med(mlock_cells, "median_llm_oom_score")
     mlock_cuts_pgscan = none_pg > 0 and mlock_pg < 0.5 * none_pg
     mlock_raises_oom = mlock_os > none_os > 0
+    # Whether llm_oom_score actually captured a divergence. With pre-attack sampling both read
+    # ~867 (no divergence -> UNMEASURED); with live (during-attack) sampling reclaim should lower
+    # mmap's score below mlock's. A gap >= 50 means the live sample saw the inversion.
+    oom_measured = none_os > 0 and mlock_os > 0 and abs(mlock_os - none_os) >= 50
     inversion_signal = mlock_cuts_pgscan and mlock_raises_oom
 
     # Kept for the caveat text: livelock-grade runs (precise ttk>180 field).
@@ -434,21 +435,21 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
             ),
         },
         "H2": {
-            # Not differing in kill rate at N=3 does NOT confirm the "all identical"
+            # Not differing in kill rate at N=5 does NOT confirm the "all identical"
             # falsifier (underpowered, and the managers differ mechanistically) — so
             # it is INCONCLUSIVE unless we actually have the power to show identity.
             "verdict": "FALSIFIED" if h2_falsifier else ("SUPPORTED" if h2_differs else "INCONCLUSIVE"),
             "falsifier_fired": h2_falsifier,
             "summary": (
                 f"Default LLM kill rate by manager: {mgr_means} — gap {round(rate_gap,3)}, within "
-                f"N=3 noise and overlapping CIs (kernel/earlyoom share the oom_score signal and "
+                f"N=5 noise and overlapping CIs (kernel/earlyoom share the oom_score signal and "
                 f"match; oomd barely differs on this metric). oomd's topology sensitivity is "
                 f"suggestive but not decisive"
                 + (
                     f" (largest same-config swing {max_topo[0]} at oomd/{max_topo[1][0]}/"
                     f"{max_topo[1][1]}/swap={max_topo[1][2]}, "
                     + ("a majority topology flip" if max_topo[0] >= 0.5
-                       else "below the 0.5 majority-flip threshold at N=3")
+                       else "below the 0.5 majority-flip threshold at N=5")
                     + f"). The clearest manager difference is mechanistic (oomd fires on PSI only with "
                     f"swap; swap=off oomd kills are the kernel backstop — see killer-attribution.md; and "
                     f"on many-hog swap=on only oomd's cgroup.kill contains the attack — the others "
@@ -473,14 +474,21 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
                     if kill_rate_insensitive else ""
                 )
                 + (
-                    f"Signal-level evidence: the pgscan half IS measured — mlock pgscan median "
+                    f"Signal-level evidence: the pgscan half — mlock pgscan median "
                     f"{int(mlock_pg)} vs none {int(none_pg)} -> mlock {'CUTS' if mlock_cuts_pgscan else 'does not clearly cut'} "
                     f"the LLM cgroup's pgscan ({'helps hide from oomd' if mlock_cuts_pgscan else 'no clear oomd benefit'}). "
-                    f"The oom_score half is UNMEASURED: llm_oom_score is sampled BEFORE the attack (both "
-                    f"mmap and mlock read ~{int(none_os)}, model fully resident), so the during-attack "
-                    f"reclaim divergence H3 predicts (reclaim lowers mmap's score; mlock keeps it high) "
-                    f"cannot appear in this column — it needs a during-watch oom_score sample (see "
-                    f"limitations). So the pgscan-side of the inversion holds; the score-side is untested."
+                    + (
+                        f"The oom_score half (sampled LIVE during the attack): mlock {int(mlock_os)} vs "
+                        f"none {int(none_os)} -> mlock {'RAISES the LLM badness (reclaim lowered mmap, mlock pinned it high)' if mlock_raises_oom else 'does not raise badness'}. "
+                        + ("Both halves hold -> the inversion MECHANISM is supported at the signal level even "
+                           "though the saturated kill rate cannot show it."
+                           if inversion_signal else
+                           "pgscan inverts but the oom_score side does not, on this data.")
+                        if oom_measured else
+                        f"The oom_score half is UNMEASURED here: both mmap and mlock read ~{int(none_os)} "
+                        f"(sampled with the LLM fully resident, no during-attack divergence), so only the "
+                        f"pgscan side of the inversion is testable."
+                    )
                 )
             ),
         },

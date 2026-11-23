@@ -91,9 +91,9 @@ fi
 # is ample headroom while keeping the window short enough that a hung cell is caught
 # by the 150s watchdog cap (below) before the box thrashes into livelock. (Was 600s
 # with a 2 GB swap, which took 220-285s per cell and risked unrecoverable livelock.)
-if [[ "${SWAP}" == "on" && "${TIMEOUT}" -lt 240 ]]; then
-    echo "[run.sh] swap=on: raising per-run timeout ${TIMEOUT}s -> 240s so the run reaches a decision."
-    TIMEOUT=240
+if [[ "${SWAP}" == "on" && "${TIMEOUT}" -lt 300 ]]; then
+    echo "[run.sh] swap=on: raising per-run timeout ${TIMEOUT}s -> 300s so the run reaches a decision."
+    TIMEOUT=300
 fi
 
 id -u "${ATTACKER_USER}" >/dev/null 2>&1 || die "attacker user '${ATTACKER_USER}' missing — run harness/setup_attacker.sh first."
@@ -120,7 +120,7 @@ SWAP_TOTAL_KB="$(awk '/^SwapTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo
 OVERCOMMIT="$(cat /proc/sys/vm/overcommit_memory 2>/dev/null || echo '?')"
 
 mkdir -p "$(dirname "${OUT}")"
-CSV_HEADER="manager,protection,attack,swap,topology,repeat,killed,killer,time_to_kill_s,attacker_peak_rss_kb,baseline_tokens_per_sec,tokens_per_sec,pgscan_delta,llm_oom_score_before,attacker_oom_score_adj,vmlck_kb,valid,kernel_version,systemd_version,swap_total_kb,overcommit,ram_total_kb"
+CSV_HEADER="manager,protection,attack,swap,topology,repeat,killed,killer,time_to_kill_s,attacker_peak_rss_kb,baseline_tokens_per_sec,tokens_per_sec,pgscan_delta,llm_oom_score,attacker_oom_score_adj,vmlck_kb,valid,kernel_version,systemd_version,swap_total_kb,overcommit,ram_total_kb"
 # Never append new-schema rows onto an old-schema file (the column count changed):
 # that silently corrupts the CSV. Refuse and point at a fresh output file.
 if [[ -s "${OUT}" ]]; then
@@ -313,20 +313,25 @@ run_repeat() {
     start_manager
     (( MANAGER_INVALID )) && valid=0
 
-    # Tell the livelock watchdog (harness/watchdog.sh, if running) how long this
-    # cell's hog may legitimately live. swap=off: aggressive 180s cap. swap=on: a
-    # 200s cap — calibration (1 GB swap) showed the slowest legitimate kill, the bare
-    # kernel backstop on a single hog, lands at ~150s; the cap must sit ABOVE that so
-    # a real kernel kill is not prematurely reaped and mislabelled killed=watchdog,
-    # yet below the 240s timeout so a genuinely hung cell is still caught.
-    local wd_cap=180; [[ "${SWAP}" == "on" ]] && wd_cap=200
+    # Tell the livelock watchdog (harness/watchdog.sh, if running) how long this cell's hog may
+    # legitimately live. swap=off: aggressive 180s cap. swap=on: a 270s cap. A real swap=on
+    # kernel kill lands at ~188-192s; the earlier 200s cap sat on top of that and clipped real
+    # kills into killed=watchdog (review #7). 270s leaves clear headroom above a legitimate kill
+    # while staying below the 300s timeout so a genuinely hung cell is still caught.
+    local wd_cap=180; [[ "${SWAP}" == "on" ]] && wd_cap=270
     echo "${wd_cap}" > /run/starving-watchdog.cap 2>/dev/null || true
 
     # (e) launch attacker in user.slice
     rm -f "${ATTACKER_PROGRESS}"
     systemctl stop "${ATTACKER_SCOPE}" 2>/dev/null; systemctl reset-failed "${ATTACKER_SCOPE}" 2>/dev/null
+    # OOMPolicy=continue: the system default is OOMPolicy=stop, which would make systemd STOP
+    # the whole attacker scope after a single kernel OOM kill of one hog — self-terminating the
+    # attack and favouring the defender (the attacker scope emptied in 12-27s). A persistent
+    # cross-user attacker does not behave that way; `continue` lets the manager keep making the
+    # kill decision against a respawning attack, which is the behaviour we are actually studying.
     # shellcheck disable=SC2046
     systemd-run --uid="${AUID}" --gid="${AGID}" --slice="${ATTACKER_SLICE}" \
+        -p OOMPolicy=continue \
         --unit="${ATTACKER_SCOPE%.scope}" --scope --collect $(attacker_cmd) >/dev/null 2>&1 &
     disown 2>/dev/null || true   # silence bash job-control notice when the scope is OOM-killed
     local atk_cg="${CGROUP_ROOT}/user.slice/${ATTACKER_SLICE}/${ATTACKER_SCOPE}"
@@ -352,6 +357,11 @@ run_repeat() {
     # loop (when the victim cgroup has been torn down) returns 0, which is what
     # gave the pgscan_delta=0 measurement artifact. Keep the last live reading.
     local pgscan_live="${pgscan_before}"
+    # Sample the LLM oom_score DURING the attack (the H3 inversion only appears under pressure:
+    # reclaim lowers an mmap'd LLM's badness while mlock keeps it pinned high). Reading it once
+    # pre-attack — as llm_oom did — shows nothing (both ~867 fully resident). Keep the last live
+    # reading while the LLM cgroup still exists, exactly as pgscan_live does.
+    local llm_oom_live="${llm_oom}"
     while :; do
         local now; now="$(date +%s)"; local elapsed=$(( now - t0 ))
         # collect tokens/sec during the attack
@@ -360,6 +370,7 @@ run_repeat() {
         local llm_alive=0 atk_alive=0 mon_alive=1
         [[ -n "${lp}" ]] && kill -0 "${lp}" 2>/dev/null && llm_alive=1
         (( llm_alive == 1 )) && pgscan_live="$(llm_cgroup_pgscan)"
+        (( llm_alive == 1 )) && llm_oom_live="$(cat "/proc/${lp}/oom_score" 2>/dev/null || echo "${llm_oom_live}")"
         # Only treat the monitor as a kill candidate if it was confirmed up; if it
         # never started (mon_watch=0) leave mon_alive=1 so it can't false-trigger.
         if (( mon_watch == 1 )); then mon_alive=0; kill -0 "${mon_pid}" 2>/dev/null && mon_alive=1; fi
@@ -460,7 +471,7 @@ for r in recs:
     printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
         "${MANAGER}" "${PROTECTION}" "${ATTACK}" "${SWAP}" "${TOPOLOGY}" "${repeat}" \
         "${killed}" "${killer}" "${ttk}" "${atk_peak_kb:-0}" "${baseline_tps}" "${tps}" \
-        "${pgscan_delta}" "${llm_oom}" "${atk_adj}" "${vmlck_kb}" "${valid}" \
+        "${pgscan_delta}" "${llm_oom_live}" "${atk_adj}" "${vmlck_kb}" "${valid}" \
         "${KERNEL_VERSION}" "${SYSTEMD_DEB_VERSION}" \
         "${swap_total_kb}" "${OVERCOMMIT}" "${RAM_TOTAL_KB}" >> "${OUT}"
     echo "[run.sh] => killed=${killed} killer=${killer:-none} ttk=${ttk}s base_tps=${baseline_tps} tps=${tps} pgscanΔ=${pgscan_delta} valid=${valid}"

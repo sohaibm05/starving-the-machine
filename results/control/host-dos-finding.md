@@ -2,7 +2,7 @@
 
 **Status: qualitative finding, not grid data.** The `many`-hog × `swap=on` cells for the
 per-process killers (kernel, earlyoom) and for oomd under `victim_only` are **excluded from
-`grid_v2.csv`** — no rows are written for them. This document records what was observed and
+`grid_v3.csv`** — no rows are written for them. This document records what was observed and
 the reasoning, so the finding is not lost and is not mistaken for measured data.
 
 ## Mechanism

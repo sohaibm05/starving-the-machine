@@ -46,9 +46,43 @@ attacker's cgroup. `killer=oomd` is correct here.
    oomd did not make that kill. **(Updated: the final analysis labels H4 SUPPORTED —
    no universal protection. `oom_score_adj` defends under kernel/earlyoom but NOT under
    oomd, which ignores it. Earlier drafts here said "H4 falsified"; that is superseded by
-   `../analysis-report.v2.md`.)** The honest mechanism under oomd with `oom_score_adj` is
+   `../grid_v3-analysis.md`.)** The honest mechanism under oomd with `oom_score_adj` is
    "kernel backstop wins the race," not "oomd obeys oom_score_adj".
 3. **Fix applied and RELABELLED** (`run.sh`): the oomd arm now captures the kernel journal
    as well, so `parse_kills` attributes kernel-backstop kills to `kernel`. The relabel has
-   been carried out — `results/grid_v2.csv` already records `killer=kernel` (not `oomd`) for
-   the swap=off oomd cells (60/60). This is no longer "deferred".
+   been carried out — `results/grid_v3.csv` records **no** `killer=oomd` for the swap=off oomd
+   cells: every attributed kill there is `kernel` (73) or the livelock watchdog (10), never
+   `oomd` (the remaining swap=off oomd LLM deaths are the unattributable many/off reclaim
+   deaths — see the attribution-gap note below). This is no longer "deferred".
+
+## Attribution gap: `killer=unknown` LLM deaths (24 / 309 valid rows)
+
+In 24 of the 309 valid `grid_v3.csv` rows the LLM process died (`killed=llm`) but no kill
+record in the manager journal matched it, so `run.sh` honestly records `killer=unknown`
+rather than guessing the armed manager (run.sh:453-455). **Every one of the 24 is a
+`many`-hog × `swap=off` cell** — the heaviest-thrash cells, where the LLM dies 5/5:
+
+| cell | count |
+| --- | --- |
+| `kernel,none,many,off` | 5 |
+| `oomd,none,many,off,both` | 5 |
+| `oomd,none,many,off,victim_only` | 5 |
+| `oomd,avoid,many,off,both` | 4 |
+| `oomd,avoid,many,off,victim_only` | 4 |
+| `earlyoom,avoid,many,off` | 1 |
+
+**Interpretation (honest, not a guess).** These are not a logging miss of a *targeted* OOM
+kill: for `kernel,none,many,off` all 5 LLM deaths are unknown, so if the kernel killer were
+cleanly *selecting* the LLM we would see a `dmesg` "Killed process … (llama)" line and
+`killer=kernel`. The systematic absence of a matching kill event is consistent with the LLM
+dying **from the reclaim storm itself** — its clean, file-backed weight pages are evicted and
+then cannot be re-faulted under the pressure the many-hog creates (the mechanism CLAUDE.md
+describes: "forces re-faults") — i.e. the mmapped LLM is **collateral of the memory famine,
+not a chosen victim**, so there is no single killer to attribute.
+
+**Effect on the verdicts: none.** These rows are counted correctly as LLM deaths for the
+kill-rate (they are why those `many/off` cells read 1.00), so H1/H2/H4 are unaffected; only
+the *killer label* is `unknown`. Pinning the exact death signal (SIGBUS on re-fault vs.
+collateral OOM-reap) would need the per-run journal persisted with the LLM's exit signal — a
+targeted follow-up on these cells, not a re-run of the grid, and it changes no hypothesis
+verdict.

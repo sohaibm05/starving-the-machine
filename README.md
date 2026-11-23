@@ -25,7 +25,7 @@ it could just `kill -9` the model and the OOM angle would be moot.
 | `harness/` | A | Per-cell runner: snapshot → configure → run → parse kill log → one result row |
 | `llm/` | B | llama.cpp victim (small Q4 GGUF, CPU), mmap and mmap+mlock load modes |
 | `monitor/` | B | Rule-based watcher — a victim process, not a defense being evaluated |
-| `results/` | — | One CSV row per grid cell; medians over N repeats |
+| `results/` | — | One CSV row per grid cell (`grid_v3.csv`, N=5); analysis + H1–H5 verdicts in `grid_v3-analysis.md`; qualitative host-DoS & attribution notes in `results/control/` |
 | `docs/` | — | Proposal, notes, sources |
 | `scripts/` | — | `seed-issues.sh` — creates milestones, labels and task issues |
 
@@ -37,9 +37,15 @@ it could just `kill -9` the model and the OOM angle would be moot.
 
 ## Running the grid
 
-> Build in progress. The harness runs one grid cell with:
-> `harness/run.sh --manager <kernel|earlyoom|oomd> --protection <none|oom_score_adj|avoid|memory_min|mlock> --attack <hog|forks> --swap <on|off>`
-> and appends a row to `results/`.
+One grid cell:
+`harness/run.sh --manager <kernel|earlyoom|oomd> --protection <none|oom_score_adj|avoid|memory_min|mlock> --attack <single|many> --swap <on|off> [--topology <victim_only|both>] --repeats N --out results/grid_v3.csv`
+
+The whole grid in one command (resumable; arms the livelock watchdog, skips the
+unmeasurable many-hog × swap=on cells):
+`sudo harness/run_grid.sh --repeats 5 --out results/grid_v3.csv`
+
+Analyse: `python3 llm/analyze_results.py results/grid_v3.csv` → per-cell medians,
+Wilson CIs, and the H1–H5 verdicts (written to `results/grid_v3-analysis.md`).
 
 ## Environment note
 
