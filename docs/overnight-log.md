@@ -42,8 +42,8 @@ If I am not around: copy it to `results/grid_v5.csv` and run
 
 **Needs you**
 1. `git push` (I never push).
-2. **matplotlib is not installed here:** `python docs/make_figures.py` wrote only the figure
-   data CSVs. Run it where matplotlib exists to get the 5 PNGs.
+2. ~~matplotlib not installed~~ — done: you installed it; the 5 PNGs are in `docs/figures/`
+   (checked by eye: no clipped titles or hidden labels).
 3. Decide on `vm.oom_dump_tasks=0` (system setting) if you re-run any many-hog × swap-off cell.
 4. Optional: 2 extra Gate 1 repeats per mode (command under "Blocked / for you") to give H5 a
    usable test.

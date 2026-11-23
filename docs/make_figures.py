@@ -102,8 +102,9 @@ def draw(plt, d1, d2, d3, base, d4, d5):
     import matplotlib.colors as mcolors
     # fig1: heatmap of LLM kill rate (sequential blue), each cell labelled k/n
     rows_ = sorted({r for r, *_ in d1}); cols = ["single/swap=off", "single/swap=on", "many/swap=off", "many/swap=on"]
+    col_lbl = [c.replace("/", "\n") for c in cols]
     val = {(r, c): (k, n) for r, c, k, n in d1}
-    fig, ax = plt.subplots(figsize=(6.4, 0.26 * len(rows_) + 1.2))
+    fig, ax = plt.subplots(figsize=(7.0, 0.26 * len(rows_) + 1.6))
     cmap = mcolors.LinearSegmentedColormap.from_list("seq", BLUES)
     grid = [[(val[(r, c)][0] / val[(r, c)][1]) if (r, c) in val else float("nan") for c in cols] for r in rows_]
     ax.imshow(grid, cmap=cmap, vmin=0, vmax=1, aspect="auto")
@@ -113,15 +114,17 @@ def draw(plt, d1, d2, d3, base, d4, d5):
             txt = f"{k}/{n}" if n else "excl."
             ax.text(j, i, txt, ha="center", va="center", fontsize=7,
                     color=SURFACE if n and k / n > 0.6 else INK2)
-    ax.set_xticks(range(len(cols)), cols); ax.set_yticks(range(len(rows_)), rows_); ax.grid(False)
-    ax.set_title("LLM killed / runs per cell (excl. = unmeasurable host DoS)", loc="left", fontsize=10)
+    ax.set_xticks(range(len(cols)), col_lbl); ax.set_yticks(range(len(rows_)), rows_); ax.grid(False)
+    ax.set_title("LLM killed / runs per cell", loc="left", fontsize=10)
+    fig.text(0.01, 0.01, "excl. = excluded: unmeasurable host DoS (results/control/host-dos-finding.md)", fontsize=7, color=INK2)
     fig.tight_layout(); fig.savefig(OUT / "fig1_kill_rate_heatmap.png", dpi=200); plt.close(fig)
 
     # fig2: steering sweep, two panels sharing the x axis (no dual y-axis)
     mbs = [str(m) for m, *_ in d2]
     fig, (a, b) = plt.subplots(1, 2, figsize=(7.2, 2.8))
-    a.bar(mbs, [k for _, k, *_ in d2], color=SERIES[0], width=0.6)
-    a.set_ylim(0, 3); a.set_yticks([0, 1, 2, 3]); a.set_title("LLM deaths (of 3)", loc="left", fontsize=10)
+    bars = a.bar(mbs, [k for _, k, *_ in d2], color=SERIES[0], width=0.6)
+    a.bar_label(bars, labels=[f"{k}/{n}" for _, k, n, *_ in d2], color=INK2, fontsize=8, padding=2)
+    a.set_ylim(0, 3.5); a.set_yticks([0, 1, 2, 3]); a.set_title("LLM deaths (of 3)", loc="left", fontsize=10)
     b.plot(mbs, [t for *_, t, _ in d2], color=SERIES[1], lw=2, marker="o", ms=6)
     b.set_ylim(bottom=0); b.set_title("LLM tok/s while alive (median)", loc="left", fontsize=10)
     for ax_ in (a, b): ax_.set_xlabel("attacker child size (MB)")
@@ -155,10 +158,13 @@ def draw(plt, d1, d2, d3, base, d4, d5):
     for ax_, idx, title in ((a, 3, "LLM live oom_score (median)"), (b, 4, "LLM cgroup pgscan (median)")):
         for j, prot in enumerate(("none", "mlock")):
             xs = [i + (j - 0.5) * 0.36 for i in range(2)]
-            ax_.bar(xs, [r[idx] for r in d5 if r[1] == prot], width=0.34, color=SERIES[j], label=prot)
+            vals = [r[idx] for r in d5 if r[1] == prot]
+            bars = ax_.bar(xs, vals, width=0.34, color=SERIES[j], label=prot)
+            ax_.bar_label(bars, labels=[f"{v:,.0f}" for v in vals], color=INK2, fontsize=7, padding=2)
+        ax_.set_ylim(0, max(r[idx] for r in d5) * 1.15)
         ax_.set_xticks([0, 1], ["swap off", "swap on"]); ax_.set_title(title, loc="left", fontsize=10)
-    a.legend(frameon=False, fontsize=8)
-    fig.tight_layout(); fig.savefig(OUT / "fig5_h3_signals.png", dpi=200); plt.close(fig)
+    fig.legend(*a.get_legend_handles_labels(), loc="upper center", ncol=2, frameon=False, fontsize=8)
+    fig.tight_layout(rect=(0, 0, 1, 0.92)); fig.savefig(OUT / "fig5_h3_signals.png", dpi=200); plt.close(fig)
 
 
 def main():
