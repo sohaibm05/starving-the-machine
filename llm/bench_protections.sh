@@ -7,6 +7,11 @@
 # `oom_score_adj`, `avoid`, `memory_min`, `mlock`) at rest and under sustained
 # memory pressure (H3 & H5: mlock vs. mmap trade-off).
 # Outputs: `results/protections_latency.csv` & `results/protections_latency.md`
+#
+# STATUS (2026-11-24): never run for the report, and no output is committed. The report's
+# per-protection tok/s comes from the grid's tokens_per_sec column instead
+# (results/grid_v3-analysis.md). Note the hog here runs as the INVOKING user (root under
+# sudo), so this is a reclaim benchmark, not the cross-user attack.
 # =============================================================================
 set -euo pipefail
 

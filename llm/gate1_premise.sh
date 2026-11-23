@@ -262,7 +262,7 @@ md = f"""# Gate 1 Premise Verification Report
 - **Clean-page reclaim & badness shift (`mmap`):** `{'PASS' if reclaim_holds else 'CHECK SIZING / PRESSURE'}`
 - **`mlock` pins weights (`VmLck` verified):** `{'PASS' if mlock_pins else 'FAIL (check LimitMEMLOCK=infinity)'}`
 - **Throughput degradation (`mmap` vs `mlock`):** `{'PASS' if tps_drop else 'INCONCLUSIVE'}`
-- **Testable Hypothesis (H1–H5):** Clean-page reclaim lowers `oom_score` in `mmap` while raising cgroup `pgscan`, whereas `mlock` inverts both signals across score-based vs PSI/reclaim-based managers.
+- **What this premise is FOR (a hypothesis, not a result of this run):** reclaim lowers `oom_score` and raises cgroup `pgscan` under `mmap`; `mlock` reverses both. Whether that changes WHO each manager kills is tested by the grid, not here. Caveat: the `mlock` tok/s above is usually measured after the hog was OOM-killed (see hog_outcomes.csv), so it is the mlock baseline, not mlock under sustained pressure.
 """
 Path(sys.argv[3]).write_text(md, encoding="utf-8")
 print(md)

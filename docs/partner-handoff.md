@@ -44,7 +44,8 @@ proven, and everything committed. Concretely:
 
 - **VM verified** (issues #2/#4 effectively done): Ubuntu 26.04.1 LTS on
   VirtualBox — real VM, `systemd` + `cgroup v2` + PSI all present; systemd
-  259.9-0ubuntu0.1 confirmed **CVE-2026-15059-patched**; swap 2 GB; `llm-svc`
+  259.9-0ubuntu0.1 confirmed **CVE-2026-15059-patched**; swap 2 GB (at the time; the grid ran with a 1 GB
+  `/swap.img` — `docs/report-outline.md` controls table); `llm-svc`
   user and built `llama.cpp` (CPU, AVX2/FMA, ~16 tok/s) already in place.
 - **LLM victim service debugged and proven working.** Root-caused the
   `0 tokens/sec` failure to stale **root-owned files in `/run/starving-llm`**
@@ -207,6 +208,12 @@ Your critical path unblocks the H1 kill tests. Priority order:
 - **H5** (reclaim lowers tokens/sec): ✅ confirmed — 0.54 tok/s under pressure vs
   ~12.2 tok/s (mmap's own baseline, ~22×) / ~16.5 (mlock baseline, ~30×). Caveat:
   baselines are single 5 s samples (grid should sample every repeat).
+
+  > **Correction (2026-11-24):** "strongly confirmed" overstates the formal result. The final
+  > analysis (`results/grid_v3-analysis.md`, H5) is **INCONCLUSIVE**: every mmap run is below
+  > every mlock run, but an exact Mann-Whitney test on 3 vs 3 repeats cannot go below p = 0.10.
+  > Also, mlock's trial figure is mostly after the hog was OOM-killed, so it is the mlock
+  > baseline, not mlock under sustained pressure. The effect is large; the test is underpowered.
 - **H3** (mlock inverts signals): **mechanism consistent, not confirmed.** Gate 1
   measured the signals (oom_score, pgscan), which point the right way; H3's
   falsifier is about kill rates per manager, which needs the grid.

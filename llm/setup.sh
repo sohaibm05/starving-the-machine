@@ -2,7 +2,10 @@
 # =============================================================================
 # llm/setup.sh — Build and environment setup for Owner B (LLM + Monitor track)
 #
-# Target: Ubuntu 24.04 VM (systemd + cgroup v2 + PSI, CPU-only).
+# Target: an Ubuntu VM with systemd + cgroup v2 + PSI, CPU-only (the experiments ran on
+# Ubuntu 26.04.1 LTS, kernel 7.0.0-43, systemd 259.9-0ubuntu0.1 — docs/report-outline.md).
+# The model is fetched from Hugging Face's `main` revision, which can change upstream: the
+# SHA256 recorded in controls.env (step 5) is what identifies the model actually used.
 #   1. Installs prerequisites (cmake, earlyoom, systemd-oomd, etc.)
 #   2. Creates the unprivileged `llm-svc` service user (for system.slice)
 #   3. Builds llama.cpp (`llama-server`, `llama-cli`, `llama-bench`) at a

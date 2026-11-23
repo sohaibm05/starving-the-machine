@@ -178,6 +178,12 @@ kernel-killer-only cell (CLAUDE.md: at most one userspace daemon per run).
   ~16.5 tok/s baseline (~30×). Caveat: each baseline is a single 5 s sample taken
   only on repeat 1; the grid should sample the baseline every repeat. ✅
 
+  > **Correction (2026-11-24):** "strongly confirmed" overstates the formal result. The final
+  > analysis (`results/grid_v3-analysis.md`, H5) is **INCONCLUSIVE**: every mmap run is below
+  > every mlock run, but an exact Mann-Whitney test on 3 vs 3 repeats cannot go below p = 0.10.
+  > Also, mlock's trial figure is mostly after the hog was OOM-killed, so it is the mlock
+  > baseline, not mlock under sustained pressure. The effect is large; the test is underpowered.
+
 ---
 
 ## 6. What went wrong during bring-up (and the fixes)

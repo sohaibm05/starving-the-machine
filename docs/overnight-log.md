@@ -176,3 +176,16 @@ script (`xref.py` → `xref-output.md`). Written up in `results/control/killer-a
 | `attacker_peak_rss_kb` in the sweep | **flagged**: often "memory requested", not resident (up to 66 GB) | progress-file fallback after the scope is gone |
 | Mode B "blinding" | **reported small**: oomd killed the LLM cgroup + monitor 1/5; vs Mode A 0/5 is not a difference (Fisher p = 1) | `results/control/modeB-finding.md` |
 | "oomd exposes mmap — not observed" | **narrowed** to "not observed under victim_only"; observed once under `both` (Mode B), with oomd's candidate log | `evidence-modeB/oomd-journal.txt` |
+
+### Step 3a review (Session 2)
+| file | finding | action |
+| --- | --- | --- |
+| `llm/bench_protections.sh` | never run for the report, no output committed; its hog runs as root | header + `llm/README.md` say so |
+| `llm/gate1_premise.sh` | verdict printed a fixed "mlock inverts both signals…" line regardless of data, and did not flag that mlock's tok/s is post-hog-kill | reworded as the hypothesis the premise is for + caveat (future runs only; `results/gate1/` untouched) |
+| `llm/setup.sh` | header said Ubuntu 24.04 (VM is 26.04.1); model pulled from HF `main` (mutable) | header corrected; points at the recorded SHA256 |
+| `harness/setup_attacker.sh` | no bug (refuses same user / privileged groups; lingering) | — |
+| `attacker/hog_many.c` top | "~600 MB after reclaim" contradicted by the sweep | corrected (earlier commit) |
+| `docs/gate1-findings.md`, `docs/partner-handoff.md` | H5 "strongly confirmed"/"✅ confirmed" vs final INCONCLUSIVE; handoff said swap 2 GB (grid used 1 GB) | dated correction notes added, original text kept |
+| `harness/control_not_largest.sh`, `llm/measure_tokens.py` | reviewed in Session 1 | see above |
+| H3 oom_score per swap setting | **checked: holds in both.** Median live LLM oom_score (grid_v3 valid rows) none vs mlock: swap=off 710 vs 867 (n 39/40); swap=on 722 vs 824 (n 25/25). The pooled 716 vs 866 is not a swap artefact | none needed |
+
