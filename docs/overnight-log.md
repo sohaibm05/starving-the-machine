@@ -55,6 +55,7 @@
 | host time | unit | rows grid_v4 / steer | breadcrumb (last line) | note |
 | --- | --- | --- | --- | --- |
 | 21:05 | active | 0 / 0 | START kernel,oom_score_adj,many,off,na | launched |
+| 21:09 | active | 1 / 0 | START kernel,oom_score_adj,many,off,na | repeat 1: `killed=watchdog ttk=228s` — at/above the 180 s cap, i.e. a genuine halt under the fixed watchdog (grid_v3's repeat 1 was a stale-clock 65 s). Load 34.8 (thrash, expected). |
 
 ## Blocked / for you
 
@@ -71,4 +72,34 @@
 
 ## Findings tonight (from the grid_v3 evidence still on the VM)
 
-(see entries below)
+Before launching I copied, read-only, what grid_v3 left on the VM (it had not rebooted since
+the 06:04 UTC recovery) into `results/control/evidence-grid_v3/`, with a cross-reference
+script (`xref.py` → `xref-output.md`). Written up in `results/control/killer-attribution.md`.
+
+1. **Stale watchdog clock: CONFIRMED** (was "suspected, unverified"). For every sub-cap
+   `killed=watchdog` row whose log survived — kernel/oom_score_adj 65 s and 76 s, earlyoom 164 s —
+   the logged watchdog `age` exceeds that repeat's time-to-kill by 51–164 s (beyond a 15 s
+   launch/poll allowance), so the clock started before the repeat's attack: the watchdog cut
+   the attack short. Kernel repeat 4 (180 s) is stale too (+38 s). The 8 oomd sub-cap rows ran
+   before the recovery truncated the log — cannot be checked.
+2. **journald dropped kernel messages: OBSERVED** (was "likely, unverified"). 149 "Missed N
+   kernel messages" events, inside every many-hog × swap=off cell window. But drops also hit
+   cells where attribution worked, so they are not sufficient alone: all 24 `unknown` rows are
+   mmap cells, where the LLM dies late (13–129 s) deep in the OOM storm; mlock LLMs die first
+   (8–12 s) and are attributed. Per-row loss of the LLM's own line is still inferred.
+3. **oomd duration is 20 s on this VM, not 30 s** — Ubuntu drop-in
+   `/usr/lib/systemd/oomd.conf.d/10-oomd-defaults.conf`. I had written 30 s; corrected.
+4. **oomd pressure measured** (41 oomctl dumps): where oomd killed, the cgroup over its 60%
+   limit was the attacker's `/user.slice` (avg10 66.8–73.5%); in the one surviving
+   `victim_only` × swap=on cell `/system.slice` peaked at 38.6% avg60. Caveat: that surviving
+   cell is mlock (low LLM reclaim); the mmap victim_only cells left no dumps.
+
+## Claims weakened, corrected or strengthened tonight
+
+| claim | change | why |
+| --- | --- | --- |
+| oomd pressure duration "30 s" | **corrected → 20 s** | VM runs Ubuntu's drop-in, verified by cat-config and every oomctl dump |
+| stale watchdog clock "suspected, unverified" | **strengthened → confirmed** for the 3 logged sub-cap rows | watchdog log age vs repeat time-to-kill |
+| killer=unknown "journal gap, unverified" | **partly strengthened** — drops observed; per-row loss still inferred | journald Missed-message log; drops also in cells that attributed fine |
+| "why oomd didn't fire" — inferred | **partly measured**, with a stated gap | oomctl dumps exist only for the mlock victim_only cell |
+| "stale clock" sentence in the H4 summary | now conditional on the data, cites the evidence | so it stays true once grid_v4 supersedes the cells |

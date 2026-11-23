@@ -63,21 +63,35 @@ attacker's cgroup. `killer=oomd` is correct here.
    `oom_score_adj` within the run window"**. The two earlyoom `no_kill` rows simply reached
    the 120 s timeout uncontained — **"not contained in 120 s"**, not a host DoS.
 
-   **Suspected cause (UNVERIFIED): a stale watchdog age clock.** `watchdog.sh` set
-   `first_seen` once per non-empty scope and reset it only when a 3 s poll caught the scope
-   *empty* or after a kill. Every repeat recreates `starving-attacker.scope` with the same
-   name, so if two repeats recycle the scope faster than the 3 s poll, `first_seen` carries
-   over from the previous repeat and `age` is already past the cap on the new one — firing
-   the watchdog almost immediately. This is read from the code only; **it is not confirmed**.
+   **Cause: a stale watchdog age clock — CONFIRMED for every sub-cap row whose log
+   survived.** `watchdog.sh` set `first_seen` once per non-empty scope and reset it only when
+   a 3 s poll caught the scope *empty* or after a kill. Every repeat recreates
+   `starving-attacker.scope` with the same name, so if the watchdog misses the empty gap
+   between repeats (it polls every 3 s and is itself slowed by the thrash), `first_seen`
+   carries over and `age` is already past the cap on the next repeat.
 
-   **To confirm/refute on the VM** (the log is not available off-box): run
-   `sudo cat /run/starving-watchdog.log`. Each kill line records `age=…s cap=…s`.
-   *Confirms* the stale clock if kill lines show `age` just over the cap (≈180–190 s) while
-   their wall-clock time falls inside a repeat that had been running far less than that
-   (cross-reference the `--- cell … repeat N ---` START times in `grid_v3.log`), or if
-   consecutive kills are spaced much less than the cap apart. *Refutes* it if each sub-cap
-   row's `age` actually matches its `time_to_kill_s` (then the kills are legitimate and the
-   anomaly is elsewhere).
+   *Evidence* (`evidence-grid_v3/`, copied off the VM on 2026-11-23; analysis in
+   `evidence-grid_v3/xref.py` → `xref-output.md`). Each repeat had exactly one watchdog kill,
+   logged with its `age`. The watchdog fires only at `age > cap`, and run.sh's
+   `time_to_kill_s` is measured from that repeat's attack start, so **age − ttk > 15 s means
+   the clock started before the attack** (15 s allows for run.sh starting its clock only
+   after the scope populates, plus one poll):
+
+   | cell | repeat | ttk | watchdog age | age − ttk | verdict |
+   | --- | --- | --- | --- | --- | --- |
+   | kernel/oom_score_adj/many/off | 1 | 65 s | 229 s | +164 s | **stale** |
+   | kernel/oom_score_adj/many/off | 2 | 76 s | 227 s | +151 s | **stale** |
+   | kernel/oom_score_adj/many/off | 4 | 180 s | 218 s | +38 s | **stale** |
+   | earlyoom/oom_score_adj/many/off | 1 | 164 s | 215 s | +51 s | **stale** |
+   | kernel/oom_score_adj/many/off | 3, 5 | 251, 220 s | 223, 208 s | −28, −12 s | fresh clock |
+   | earlyoom/oom_score_adj/many/off | 2, 5 | 190, 187 s | 196, 195 s | +6, +8 s | within slop |
+
+   So all 3 sub-cap rows with a surviving log (65 s, 76 s, 164 s) were the watchdog killing
+   the attack *early on a stale clock* — the attack was cut short, not contained. The other 8
+   sub-cap rows are the oomd `oom_score_adj` cells, which ran **before** the 06:04 UTC
+   recovery truncated the log, so they cannot be checked; they share the mechanism.
+   **Consequence:** those rows say nothing about whether the manager would have contained the
+   attack, which is why the cells are re-run (Phase 2, `grid_v4.csv`) with the fixed watchdog.
 
    **Fixed for future runs:** `watchdog.sh` now resets `first_seen` whenever the scope's
    cgroup-directory **inode** changes (a new repeat's scope), not only when a poll sees it
@@ -113,11 +127,16 @@ writes `ManagedOOMMemoryPressure=kill` on **system.slice** only; `both` writes i
 user.slice too. Neither sets a limit or duration, so the oomd.conf defaults apply.
 
 **What systemd v259 does** (source at tag `v259`):
-- Defaults: `DefaultMemoryPressureLimit=60%`, `DefaultMemoryPressureDurationSec=30s`
-  (`src/oom/oomd.conf`; `man/oomd.conf.xml`: "Defaults to 60%", "Defaults to 30 seconds").
-  A unit that sets only `ManagedOOMMemoryPressure=kill` inherits them —
-  `process_managed_oom_message()` in `src/oom/oomd-manager.c` starts from
+- Upstream defaults: `DefaultMemoryPressureLimit=60%`, `DefaultMemoryPressureDurationSec=30s`
+  (`src/oom/oomd.conf`; `man/oomd.conf.xml`). **On this VM the duration is 20 s:** Ubuntu
+  ships `/usr/lib/systemd/oomd.conf.d/10-oomd-defaults.conf` with
+  `DefaultMemoryPressureDurationSec=20s` (`evidence-grid_v3/oomd-conf.txt`; every `oomctl
+  dump` confirms "Default Memory Pressure Limit: 60.00%, Duration: 20s"). An earlier draft of
+  this note said 30 s — corrected. A unit that sets only `ManagedOOMMemoryPressure=kill`
+  inherits these — `process_managed_oom_message()` in `src/oom/oomd-manager.c` starts from
   `limit = m->default_mem_pressure_limit` and the default duration unless the unit sets its own.
+  (Ubuntu also monitors `user@1000.service` at 50% by default; that is the researcher's
+  user manager, not the attacker's scope, and its pressure stayed ≤ 23% avg60.)
 - Trigger: the **monitored** cgroup's `memory.pressure` **`full` avg10** must exceed the limit
   (`oomd_pressure_above()`, `src/oom/oomd-util.c`: `ctx->memory_pressure.avg10 >
   ctx->mem_pressure_limit`) **continuously** for the duration — the hit-start timer resets the
@@ -127,26 +146,38 @@ user.slice too. Neither sets a limit or duration, so the oomd.conf defaults appl
   (`oomd_kill_by_pgscan_rate()` with the monitored path as prefix). `ManagedOOMPreference=`
   is honoured for root-owned cgroups. oomd never reads `oom_score_adj`.
 
-**Explanation (inferred; PSI was not logged, so this is not measured):** under `victim_only`
-oomd watches only system.slice, while the hog lives in user.slice. To act, system.slice's
-*full* pressure has to stay above 60 % avg10 for 30 s straight. "Full" counts only time when
-*every* non-idle task in system.slice is stalled on memory at once. The kernel got there
-first in every run: it killed the hog once RAM+swap ran out (per-cell median time-to-kill
-**93–140 s**). So the oomd trigger evidently was not met for 30 s before that. The high
+**Explanation — now partly measured:** under `victim_only` oomd watches only system.slice,
+while the hog lives in user.slice. To act, system.slice's *full* pressure has to stay above
+60 % avg10 for 20 s straight. "Full" counts only time when *every* non-idle task in
+system.slice is stalled on memory at once. The kernel got there first in every run: it
+killed the hog once RAM+swap ran out (per-cell median time-to-kill **93–140 s**). The high
 reclaim on the LLM never mattered, because oomd only ranks the *descendants of the cgroup
 that crossed the limit*, and no monitored cgroup crossed it. Under `both`, the attacker's
-own user.slice crosses quickly and oomd kills the attacker scope at **22–53 s** (oomd made
-23/25 single-hog and 25/25 many-hog swap=on kills there). The attack then ends before the
-LLM reclaims much (LLM `pgscan` medians 0–214 k vs 717 k–871 k under `victim_only`). Either
-way oomd's reclaim-based choice never weighed the LLM against the attacker. The single oomd
-kill that hit the LLM (`oom_score_adj/many/on/both`, one `both` row) shows it *can* happen,
-but one run is anecdotal.
+own user.slice crosses and oomd kills the attacker scope at **22–53 s** (oomd made 23/25
+single-hog and 25/25 many-hog swap=on kills there). The attack then ends before the LLM
+reclaims much (LLM `pgscan` medians 0–214 k vs 717 k–871 k under `victim_only`). Either way
+oomd's reclaim-based choice never weighed the LLM against the attacker. The single oomd kill
+that hit the LLM (`oom_score_adj/many/on/both`, one `both` row) shows it *can* happen, but one
+run is anecdotal.
 
-**How to verify:** `run.sh` saved an `oomctl dump` per oomd repeat, showing each monitored
-cgroup's pressure against its limit, under `results/oomctl/` on the VM's tmpfs. None were
-committed. Copy off any that survive, and confirm the VM's oomd.conf has the defaults (both
-commands are in the Phase 2 VM batch):
-`ls /tmp/track-a/results/oomctl/` and `systemd-analyze cat-config systemd/oomd.conf`.
+*Measured support* — the 41 `oomctl dump`s that survived on the VM
+(`evidence-grid_v3/oomctl/`, summarised in `xref-output.md` §3). Each dump is taken at the end
+of a repeat, *after* the kill, so avg10 is a residual; avg60/avg300 still span the attack:
+
+| cell | monitored cgroup (limit 60%) | max avg10 | max avg60 | oomd killed? |
+| --- | --- | --- | --- | --- |
+| mlock / single / swap=on / **victim_only** | `/system.slice` | 35.2 | 38.6 | no — kernel killed the hog 5/5 |
+| mlock / single / swap=on / **both** | `/user.slice` | 66.8 | 55.6 | yes — the attacker |
+| mlock / many / swap=on / **both** | `/user.slice` | 73.5 | 56.9 | yes — the attacker |
+| memory_min / many / swap=on / **both** | `/user.slice` | 71.2 | 60.7 | yes — the attacker |
+
+So where oomd acted, the cgroup over the limit was the attacker's user.slice; where it did
+not, system.slice stayed far below 60 %. **Limitation:** dumps survive only for cells run after
+the 06:04 UTC recovery. The one `victim_only` × swap=on cell covered is **mlock**, whose LLM
+barely reclaims (pgscan 32 k). The mmap `victim_only` cells (none/avoid/oom_score_adj/memory_min,
+pgscan 717 k–871 k) left no dumps, so for exactly the cells the "oomd exposes mmap" prediction
+is about, system.slice's pressure is inferred from the outcome (kernel killed the hog 25/25),
+not measured.
 
 ## Attribution gap: `killer=unknown` LLM deaths (24 / 309 valid rows)
 
@@ -164,16 +195,29 @@ cell** — the heaviest-thrash cells, where the LLM dies 5/5:
 | `oomd,avoid,many,off,victim_only` | 4 |
 | `earlyoom,avoid,many,off` | 1 |
 
-**The killing signal is UNATTRIBUTED; the likely cause is a journal gap (NOT verified).**
-These rows are counted correctly as LLM deaths and change no verdict — only the *killer label*
-is missing. The same cell shows the gap is a grid_v3 artefact, not a property of the attack:
-`kernel,none,many,off` was `killer=kernel` **3/3 in grid_v2** but `killer=unknown` **5/5 in
-grid_v3**. The one relevant change between those runs is **`OOMPolicy=continue`**: the hog now
-keeps respawning, so the kernel prints a full multi-line OOM report for *every* child it kills
-and journald is very plausibly flooded/rate-limited. `run.sh` parses the journal the moment the
-LLM pid vanishes, so the LLM's own "Killed process" line is most likely **delayed or dropped**
-under that printk flood. This is the likely cause; it has **not been verified** (the per-run
-journals were not persisted, and we do not re-run the grid).
+**The killing signal is UNATTRIBUTED; the cause is a journal gap — journald drops are now
+observed, the per-row loss is still inferred.** These rows are counted correctly as LLM deaths
+and change no verdict — only the *killer label* is missing. The same cell shows the gap is a
+grid_v3 artefact, not a property of the attack: `kernel,none,many,off` was `killer=kernel`
+**3/3 in grid_v2** but `killer=unknown` **5/5 in grid_v3**. The one relevant change between
+those runs is **`OOMPolicy=continue`**: the hog now keeps respawning, so the kernel prints a
+full multi-line OOM report for *every* child it kills.
+
+*Observed* (`evidence-grid_v3/journald-drops.txt`, `xref-output.md` §1): journald logged
+**"Missed N kernel messages" 149 times** during the grid run (e.g. "Missed 44793 kernel
+messages"), and drop events fall inside **every** post-recovery many-hog × swap=off cell window
+— 5 events / 176,163 missed messages in `kernel,none,many,off`. So journald demonstrably lost
+kernel messages under the flood.
+
+*Not sufficient on its own:* drops also hit cells where attribution **worked**
+(`kernel,mlock,many,off`: 6 events / 195,195 missed, yet `killer=kernel` 5/5). What separates
+them is *when the LLM dies*. All 24 `unknown` rows are **mmap** cells (protection none or
+avoid), where reclaim lowers the LLM's `oom_score`, so the kernel kills many hog children first
+and reaches the LLM **late**, deep in the flood (`kernel,none,many,off` time-to-kill 13–129 s).
+In the mlock cells the pinned LLM keeps a high score and is killed **first**, at 8–12 s, before
+the flood builds, and its line is captured. That is the H3 oom_score inversion showing up in the
+logging. **Still inferred:** we never observed *the LLM's own line* being the one dropped (per-run
+journals were not kept). The Phase 2 re-run of these cells, with the dmesg fallback, tests it.
 
 An earlier draft of this note said the LLM "died from the reclaim storm" because its clean
 pages "cannot be re-faulted". That mechanism is **withdrawn as unsupported**: a clean

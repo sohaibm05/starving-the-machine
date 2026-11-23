@@ -828,15 +828,24 @@ def evaluate_hypotheses(cells: list[dict], gate1: dict | None = None) -> dict[st
                     f"attack"
                     + (" — every such cell ends in a watchdog halt or an uncontained no_kill, zero clean kills"
                        if osa_all_halted else "")
-                    + f" (per-cell reasons above). It is NOT established that this is a true host livelock: "
-                    f"{osa_wd_below} of those {osa_wd_total} killed=watchdog rows ended with time_to_kill_s "
-                    f"below the {WATCHDOG_CAP_S['off']}s cap"
-                    + (f", {osa_wd_responsive} of them even before run.sh's own {RUN_TIMEOUT_S['off']}s timeout "
-                       f"(so its loop was still running — no livelock yet)" if osa_wd_responsive else "")
-                    + f". That is more consistent with the watchdog firing on a STALE age clock (carried over "
-                    f"between repeats) than with a broken livelock — SUSPECTED and UNVERIFIED (needs "
-                    f"/run/starving-watchdog.log; see killer-attribution.md). {osa_secondary}"
-                    f"What is solid is the SOURCE-CODE fact: oomd selects on PSI/pgscan and ignores oom_score_adj, "
+                    + " (per-cell reasons above). "
+                    + (
+                        f"It is NOT established that this is a true host livelock: {osa_wd_below} of those "
+                        f"{osa_wd_total} killed=watchdog rows ended with time_to_kill_s below the "
+                        f"{WATCHDOG_CAP_S['off']}s cap"
+                        + (f", {osa_wd_responsive} of them even before run.sh's own {RUN_TIMEOUT_S['off']}s "
+                           f"timeout (so its loop was still running — no livelock yet)" if osa_wd_responsive else "")
+                        + ". A sub-cap watchdog row cannot be a legitimate age>cap kill: those runs were cut "
+                        "short by a STALE watchdog clock, not contained (for grid_v3 the VM watchdog log "
+                        "confirms this for every such row whose log survived — "
+                        "results/control/evidence-grid_v3/xref-output.md). "
+                        if osa_wd_below else
+                        (f"All {osa_wd_total} killed=watchdog rows ran to at least the {WATCHDOG_CAP_S['off']}s "
+                         f"cap, so they are genuine watchdog halts of an attack no manager contained. "
+                         if osa_wd_total else "")
+                    )
+                    + osa_secondary
+                    + f"What is solid is the SOURCE-CODE fact: oomd selects on PSI/pgscan and ignores oom_score_adj, "
                     f"so oom_score_adj cannot be a GUARANTEED defence under oomd. "
                     + ("Its kernel/earlyoom many x swap=on cells are UNMEASURED (excluded host-DoS), so its "
                        "score-manager universality is untested too. " if pp_many_on_unmeasured else "")
