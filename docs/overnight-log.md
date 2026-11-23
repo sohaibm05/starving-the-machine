@@ -187,5 +187,8 @@ script (`xref.py` → `xref-output.md`). Written up in `results/control/killer-a
 | `attacker/hog_many.c` top | "~600 MB after reclaim" contradicted by the sweep | corrected (earlier commit) |
 | `docs/gate1-findings.md`, `docs/partner-handoff.md` | H5 "strongly confirmed"/"✅ confirmed" vs final INCONCLUSIVE; handoff said swap 2 GB (grid used 1 GB) | dated correction notes added, original text kept |
 | `harness/control_not_largest.sh`, `llm/measure_tokens.py` | reviewed in Session 1 | see above |
-| H3 oom_score per swap setting | **checked: holds in both.** Median live LLM oom_score (grid_v3 valid rows) none vs mlock: swap=off 710 vs 867 (n 39/40); swap=on 722 vs 824 (n 25/25). The pooled 716 vs 866 is not a swap artefact | none needed |
+| H3 oom_score per swap setting | **checked: holds in both.** Median live LLM oom_score (grid_v3 valid rows) none vs mlock: swap=off 710 vs 867 (n 39/40); swap=on 722 vs 824 (n 25/25). The pooled 716 vs 866 is not a swap artefact (with grid_v4 superseding: off 715/867) | none needed |
 
+### 3b–3d (Session 2)
+- `docs/proposal-vs-delivered.md`, `docs/report-draft.md` written.
+- `docs/make_figures.py`: **matplotlib is not installed on this host** (not installed by me), so it wrote only the figure-data CSVs in `docs/figures/`. Run it where matplotlib exists to get the 5 PNGs.

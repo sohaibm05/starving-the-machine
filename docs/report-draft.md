@@ -186,7 +186,7 @@ were measured live during the attack:
 
 | | none (mmap) | mlock |
 | --- | --- | --- |
-| LLM `oom_score` (median) | 716 (swap off 710, on 722) | **866** (off 867, on 824) |
+| LLM `oom_score` (median) | 716 (swap off 715, on 722) | **866** (off 867, on 824) |
 | LLM cgroup pgscan (median) | 630,026 | **27,109** |
 
 [FIGURE: fig5_h3_signals]
