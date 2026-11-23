@@ -102,7 +102,7 @@ still to come.
    `results/control/evidence-grid_v3/`. [FIGURE: killer breakdown per manager arm]
 3. **oom_score_adj under the many-hog attack.** The LLM survives (0/20 LLM deaths) but no
    manager contains the attack: in the grid_v4 re-run every repeat's attacker scope was still
-   alive at the 180 s cap and was killed by the watchdog (ages 184–280 s). The recorded
+   alive at the 180 s cap and was killed by the watchdog (ages 181–280 s, all 20 repeats). The recorded
    time-to-kill is often far shorter (36–179 s). That is a run.sh measurement artifact, and it
    also produced one false `killed=attacker` row (`results/control/killer-attribution.md`,
    `evidence-grid_v4/`). An earlier "stale watchdog clock" explanation is **retracted**. Not
