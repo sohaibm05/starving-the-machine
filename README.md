@@ -25,7 +25,7 @@ it could just `kill -9` the model and the OOM angle would be moot.
 | `harness/` | A | Per-cell runner: snapshot → configure → run → parse kill log → one result row |
 | `llm/` | B | llama.cpp victim (small Q4 GGUF, CPU), mmap and mmap+mlock load modes |
 | `monitor/` | B | Rule-based watcher — a victim process, not a defense being evaluated |
-| `results/` | — | One CSV row per grid cell (`grid_v3.csv`, N=5); analysis + H1–H5 verdicts in `grid_v3-analysis.md`; qualitative host-DoS & attribution notes in `results/control/` |
+| `results/` | — | One CSV row per repeat (`grid_v3.csv`: 62 cells, 5 valid repeats in 61 of them and 4 in `kernel/memory_min/single/off`); analysis + H1–H5 verdicts in `grid_v3-analysis.md`; re-runs, controls, evidence and host-DoS / attribution notes in `results/control/` |
 | `docs/` | — | Proposal, notes, sources |
 | `scripts/` | — | `seed-issues.sh` — creates milestones, labels and task issues |
 
@@ -53,3 +53,76 @@ Full Ubuntu VM only — **not WSL2** (systemd-oomd needs systemd + cgroup v2 + P
 Disable ballooning, fix vCPU count, ~4–6 GB RAM. Record `vm.overcommit_memory`,
 swap size, kernel + systemd versions up front. Confirm CVE-2026-15059 patched
 (`apt upgrade`, record the systemd package version).
+
+## Reproduce from scratch
+
+Every step below is what the repo's scripts actually do; the values are the ones recorded on
+every row of `results/grid_v3.csv`.
+
+**1. The VM.** Must match these recorded controls, or the sizing (hog vs LLM) no longer holds:
+
+| control | value used (source) |
+| --- | --- |
+| RAM | 4,003,912 kB ≈ 3.8 GiB, fixed — no ballooning / dynamic memory (`ram_total_kb`, all 309 valid rows) |
+| vCPUs | 4, fixed (VM config; not in the CSV) |
+| kernel / systemd | `7.0.0-43-generic` / `259.9-0ubuntu0.1`, CVE-2026-15059 patched (`kernel_version`, `systemd_version`) |
+| swap | 1 GB swap file **listed in `/etc/fstab`** — run.sh toggles it per cell with `swapon -a` / `swapoff -a` (`swap_total_kb` = 1,048,572 on swap=on rows, 0 on swap=off rows) |
+| overcommit | `vm.overcommit_memory=1`, persisted in `/etc/sysctl.d/` (`overcommit` = 1) |
+| oomd | distro defaults: limit 60 %, duration **20 s** on Ubuntu (`systemd-analyze cat-config systemd/oomd.conf`) |
+
+```
+sudo fallocate -l 1G /swap.img && sudo chmod 600 /swap.img && sudo mkswap /swap.img
+grep -q '^/swap.img' /etc/fstab || echo '/swap.img none swap sw 0 0' | sudo tee -a /etc/fstab
+sudo swapon -a
+echo 'vm.overcommit_memory = 1' | sudo tee /etc/sysctl.d/99-starving.conf && sudo sysctl --system
+```
+
+**2. Checkout and LLM.** Clone to `/opt/starving-the-machine` (the unit files' `REPO_ROOT`),
+then `llm/setup.sh` installs the packages (build tools, `earlyoom`, `systemd-oomd`), creates
+the `llm-svc` service user, builds llama.cpp at the pinned ref `b4762` CPU-only, downloads
+`Qwen2.5-1.5B-Instruct-Q4_K_M.gguf`, and **writes `llm/models/controls.env`** (git-ignored):
+kernel/systemd versions, RAM, swap, overcommit, the llama.cpp commit, model path/size/sha256,
+`HOG_SIZE_MB=3000`, `MEMORY_MIN_MB=1400`. `run.sh` sources it (falling back to
+`/opt/starving-the-machine/llm/models/controls.env` when run from a worktree).
+```
+sudo git clone <this repo> /opt/starving-the-machine && cd /opt/starving-the-machine
+./llm/setup.sh
+```
+
+**3. Units and attacker.** Link the three units (`llm/README.md`, `monitor/README.md`), then
+create the unprivileged, lingering `attacker` user (no sudo; its hogs land in `user.slice`):
+```
+sudo ln -sf "$PWD/llm/starving-llm.service" "$PWD/llm/starving-llm-mlock.service" "$PWD/monitor/starving-monitor.service" /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo ./harness/setup_attacker.sh
+make -C attacker            # run.sh also builds it if missing
+```
+
+**4. Gate 1 premise** (reclaim + throughput, swap OFF, root hog 3000 MB for 30 s —
+`docs/gate1-findings.md`):
+```
+sudo swapoff -a && sudo ./llm/gate1_premise.sh --mode 'mmap mlock' --repeats 3 --hog-mb 3000 --duration 30; sudo swapon -a
+```
+
+**5. The grid** (grid_v3 ran overnight, with one wedge recovery; resumable). Launch it as a `system.slice` unit at `oom_score_adj 0`
+with `ManagedOOMPreference=avoid`: from an SSH shell the orchestrator would sit in
+`user.slice`, which oomd's `both` topology monitors and can kill (`-1000` is wrong too — the
+attacker it launches would inherit it and become unkillable):
+```
+sudo systemd-run --unit=starving-grid --slice=system.slice --collect \
+  -p ManagedOOMPreference=avoid -p OOMScoreAdjust=0 -p WorkingDirectory=$PWD \
+  -p StandardOutput=append:$PWD/grid.log -p StandardError=append:$PWD/grid.log \
+  /bin/bash -c './harness/run_grid.sh --repeats 5 --out results/grid_v3.csv'
+```
+Then the re-runs, the same way: `./harness/rerun_cells.sh --out results/grid_v4.csv`
+(cells collected before the watchdog/attribution fixes), `./harness/steer_sweep.sh`
+(fragmentation dose-response → `results/control/steer_sweep.csv`) and
+`./harness/modeb_cells.sh` (monitor in the LLM's cgroup → `results/control/modeB.csv`).
+Every driver supports `--dry-run`.
+
+**6. Analyse and test** (Python 3 standard library only):
+```
+python3 llm/analyze_results.py results/grid_v3.csv --supersede results/grid_v4.csv \
+  --gate1-dir results/gate1 -o results/grid_v3-analysis.md
+python3 -m unittest harness/test_parse_kills.py llm/test_owner_b.py
+```
