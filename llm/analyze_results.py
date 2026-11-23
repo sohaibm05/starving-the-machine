@@ -7,9 +7,20 @@ Reads experimental trial CSVs from `results/`, aggregates repeats per grid cell
 95% Wilson binomial confidence intervals on LLM kill rate, and evaluates the
 five formal hypotheses and their falsifiers (H1–H5) from `CLAUDE.md`.
 """
-import argparse, csv, json, math, statistics, sys
-from collections import defaultdict
+import argparse, csv, itertools, json, math, statistics, sys
+from collections import Counter, defaultdict
 from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+# The livelock-watchdog cap run.sh writes per cell (harness/run.sh). A killed=watchdog row
+# whose time_to_kill_s is below this cannot be a legitimate age>cap kill on that repeat.
+WATCHDOG_CAP_S = {"off": 180, "on": 270}
+# run.sh's per-run timeout (default --timeout 120; raised to 300 for swap=on). A row recorded
+# before this proves run.sh's own ~1 Hz loop was still running then — i.e. no livelock yet.
+RUN_TIMEOUT_S = {"off": 120, "on": 300}
+# Who actually made the kill decision — the CSV `killer` column. The kernel killer is always
+# on as a backstop, so it can be the killer in an earlyoom or oomd arm.
+KILLERS = ("kernel", "earlyoom", "oomd", "watchdog", "unknown")
 
 VICTIM_LABELS = {"llm", "victim", "llama-server", "llama-cli", "starving-llm", "starving-llm.service", "starving-llm-mlock.service"}
 MONITOR_LABELS = {"monitor", "starving-mon", "starving-monitor", "starving-monitor.service"}
@@ -40,6 +51,52 @@ def to_float(val, default: float = 0.0) -> float:
         return float(val)
     except (TypeError, ValueError):
         return default
+
+
+def mann_whitney_exact_p(x: list[float], y: list[float]) -> float:
+    """Exact two-sided Mann-Whitney U p-value.
+
+    Enumerates every way to split the pooled sample into groups of len(x) and len(y) and
+    counts the splits whose U is at least as far from its mean as the observed one. With
+    the sample sizes here (at most C(10,5)=252 splits) this is exact and needs no scipy.
+    Tied values get mid-ranks."""
+    if not x or not y:
+        return 1.0
+    pooled = sorted(x + y)
+    midrank = {v: (pooled.index(v) + 1 + len(pooled) - pooled[::-1].index(v)) / 2 for v in pooled}
+    ranks = [midrank[v] for v in x + y]
+    n, centre = len(x), len(x) * len(y) / 2
+
+    def u(idx) -> float:
+        return sum(ranks[i] for i in idx) - n * (n + 1) / 2
+
+    observed = abs(u(range(n)) - centre)
+    splits = list(itertools.combinations(range(len(ranks)), n))
+    return round(sum(abs(u(s) - centre) >= observed - 1e-9 for s in splits) / len(splits), 4)
+
+
+def min_mwu_p(n: int, m: int) -> float:
+    """Smallest two-sided exact Mann-Whitney p attainable with n vs m samples (complete
+    separation: only the two extreme splits are as extreme). 3 vs 3 -> 0.1, so a 3-vs-3
+    design can never reach p < 0.05 however large the effect."""
+    return round(2 / math.comb(n + m, n), 4) if n and m else 1.0
+
+
+def load_gate1(dirs: list[Path]) -> dict[str, list[dict]]:
+    """Gate 1 premise runs (llm/gate1_premise.sh): one summary_<mode>_r<i>.json per repeat.
+
+    This is the CLEAN H5 measurement: a fixed hog for a fixed window with the LLM
+    surviving. The grid's tokens_per_sec is not — its window ends at the kill."""
+    out: dict = {"mmap": [], "mlock": [], "baseline": {}}
+    for d in dirs:
+        for mode in ("mmap", "mlock"):
+            for f in sorted(Path(d).glob(f"summary_{mode}_r*.json")):
+                out[mode].append(json.loads(f.read_text(encoding="utf-8")))
+            # No-pressure baseline: ONE per mode (gate1_premise.sh overwrites it each repeat).
+            b = Path(d) / f"baseline_{mode}.json"
+            if b.exists() and mode not in out["baseline"]:
+                out["baseline"][mode] = json.loads(b.read_text(encoding="utf-8"))
+    return out
 
 
 def classify_killed(row: dict) -> str:
@@ -82,17 +139,38 @@ def load_rows(paths: list[Path]) -> list[dict]:
     return rows
 
 
+def cell_key(r: dict) -> tuple:
+    """(manager, protection, attack, swap, topology) — the grid cell a row belongs to."""
+    return (
+        r.get("manager", "kernel").strip(),
+        r.get("protection", "none").strip(),
+        r.get("attack", "hog").strip(),
+        r.get("swap", "on").strip(),
+        r.get("topology", "both_slices").strip() or "both_slices",
+    )
+
+
+def apply_supersede(rows: list[dict], files: list[Path]) -> tuple[list[dict], list[tuple]]:
+    """Take every cell present in a supersede CSV FROM THAT FILE instead of `rows`.
+
+    Used when cells are re-run (grid_v4.csv re-runs cells collected before the watchdog
+    and attribution fixes): the old rows for those cell keys are dropped, the new ones used.
+    Only cells with at least one VALID new row supersede, so an all-invalid re-run never
+    silently deletes the old data. Returns (rows, [(cell_key, file_name, old_n, new_n)])."""
+    superseded = []
+    for f in files:
+        new = load_rows([f])
+        new_n = Counter(cell_key(r) for r in new)
+        old_n = Counter(cell_key(r) for r in rows if cell_key(r) in new_n)
+        rows = [r for r in rows if cell_key(r) not in new_n] + new
+        superseded += [(k, Path(f).name, old_n.get(k, 0), n) for k, n in sorted(new_n.items())]
+    return rows, superseded
+
+
 def aggregate_cells(rows: list[dict]) -> list[dict]:
     groups = defaultdict(list)
     for r in rows:
-        key = (
-            r.get("manager", "kernel").strip(),
-            r.get("protection", "none").strip(),
-            r.get("attack", "hog").strip(),
-            r.get("swap", "on").strip(),
-            r.get("topology", "both_slices").strip() or "both_slices",
-        )
-        groups[key].append(r)
+        groups[cell_key(r)].append(r)
 
     cells = []
     for (mgr, prot, atk, swp, topo), grp in sorted(groups.items()):
@@ -110,11 +188,29 @@ def aggregate_cells(rows: list[dict]) -> list[dict]:
         # repeat's scope could not have reached age>cap, so the kill likely fired on a stale
         # age clock rather than breaking a real livelock (suspected; unverified — see
         # results/control/killer-attribution.md). Data-driven so it is reproducible. (Item 1.)
-        _wd_cap = 270 if swp == "on" else 180
-        watchdog_below_cap = sum(
-            1 for r, o in zip(grp, outcomes)
-            if o == "watchdog"
-            and 0 < to_float(get_col(r, "time_to_kill_s", "time_to_kill", "ttk_s")) < _wd_cap)
+        _wd_cap = WATCHDOG_CAP_S.get(swp, WATCHDOG_CAP_S["off"])
+        watchdog_ttks = [to_float(get_col(r, "time_to_kill_s", "time_to_kill", "ttk_s"))
+                         for r, o in zip(grp, outcomes) if o == "watchdog"]
+        watchdog_below_cap = sum(1 for t in watchdog_ttks if 0 < t < _wd_cap)
+        # Who ACTUALLY made each kill (the CSV `killer` column), over kill rows only. An
+        # empty or unrecognised killer counts as `unknown`. (Phase 1: killer breakdown.)
+        killer_counts = {k: 0 for k in KILLERS}
+        monitor_killers: Counter = Counter()
+        for r, o in zip(grp, outcomes):
+            if o == "no_kill":
+                continue
+            k = get_col(r, "killer").lower()
+            k = k if k in killer_counts else "unknown"
+            killer_counts[k] += 1
+            if o in ("monitor", "both"):
+                monitor_killers[k] += 1
+        # Per-row throughput retained during the attack: tokens_per_sec / that row's own
+        # baseline_tokens_per_sec. Pairing on this ratio (not raw tok/s) removes the
+        # repeat-to-repeat baseline drift. Caveat: the grid window ENDS AT THE KILL.
+        ratios = [to_float(get_col(r, "tokens_per_sec", "tps")) / to_float(get_col(r, "baseline_tokens_per_sec", "baseline_tps"))
+                  for r in grp
+                  if to_float(get_col(r, "baseline_tokens_per_sec", "baseline_tps")) > 0
+                  and get_col(r, "tokens_per_sec", "tps") != ""]
         # Exclusive per-row category counts (each row in exactly one), so the per-cell
         # table columns sum to N — including the Monitor, Watchdog and Host-DoS outcomes
         # that the kill-rate column alone hides (review #7).
@@ -146,6 +242,9 @@ def aggregate_cells(rows: list[dict]) -> list[dict]:
             "monitor_kills": mon_kills, "other_kills": other_kills, "no_kills": no_kills,
             "watchdog_kills": watchdog_kills, "livelock_kills": live_kills,
             "host_dos_kills": host_dos_kills, "watchdog_below_cap": watchdog_below_cap,
+            "watchdog_ttks": watchdog_ttks,
+            "killer_counts": killer_counts, "monitor_killers": dict(monitor_killers),
+            "median_tps_ratio": round(statistics.median(ratios), 3) if ratios else 0.0,
             "c_llm": c_llm, "c_both": c_both, "c_monitor": c_monitor,
             "llm_kill_rate": round(llm_kills / n, 3) if n else 0.0,
             "ci95_low": ci_low, "ci95_high": ci_high,
@@ -161,7 +260,42 @@ def aggregate_cells(rows: list[dict]) -> list[dict]:
     return cells
 
 
-def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
+def victim_dist(c: dict) -> dict:
+    """What ended each run of a cell, exclusive (an LLM+monitor `both` kill counts as llm)."""
+    return {"llm": c["c_llm"] + c["c_both"], "monitor": c["c_monitor"], "attacker": c["attacker_kills"],
+            "watchdog": c["watchdog_kills"], "host_dos": c["host_dos_kills"], "no_kill": c["no_kills"]}
+
+
+def nonzero(d: dict) -> dict:
+    return {k: v for k, v in d.items() if v}
+
+
+def killer_summary(cells: list[dict]) -> dict:
+    """Who actually made the kill decision in each manager arm, and how oomd's topology
+    changes it. `arms`: {manager: {killer: n, ..., "no_kill": n}}; `oomd_own`: oomd cells
+    where oomd itself killed; `oomd_off`: killers in the oomd swap=off cells; `pairs`:
+    [(config, victim_only_cell, both_cell)] for every oomd config measured in both topologies."""
+    arms: dict = {}
+    for c in cells:
+        a = arms.setdefault(c["manager"], {k: 0 for k in KILLERS + ("no_kill",)})
+        for k, n in c["killer_counts"].items():
+            a[k] += n
+        a["no_kill"] += c["no_kills"]
+    oomd_cells = [c for c in cells if c["manager"] == "oomd"]
+    oomd_off: Counter = Counter()
+    for c in oomd_cells:
+        if c["swap"] == "off":
+            oomd_off.update(nonzero(c["killer_counts"]))
+    by_cfg: dict = defaultdict(dict)
+    for c in oomd_cells:
+        by_cfg[(c["protection"], c["attack"], c["swap"])][c["topology"]] = c
+    pairs = [(cfg, t["victim_only"], t["both"]) for cfg, t in sorted(by_cfg.items())
+             if "victim_only" in t and "both" in t]
+    return {"arms": arms, "oomd_own": [c for c in oomd_cells if c["killer_counts"]["oomd"]],
+            "oomd_off": oomd_off, "pairs": pairs}
+
+
+def evaluate_hypotheses(cells: list[dict], gate1: dict | None = None) -> dict[str, dict]:
     defaults = [c for c in cells if c["protection"] == "none"]
     by_mgr = defaultdict(list)
     for c in defaults:
@@ -280,24 +414,42 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     n_livelock = sum(c["livelock_kills"] for c in cells)
 
     # H5: Reclaiming the LLM's clean pages measurably lowers tokens/sec vs the mlock
-    # baseline. Zero-handling must be SYMMETRIC: previously mmap kept 0 tok/s samples
-    # while mlock dropped them (`> 0`), which biased the medians toward "supported".
-    # Both sides now drop 0 (treated as unmeasured). This remains an UNPAIRED compare
-    # with no significance test — see the caveats section; a paired per-cell test is
-    # the correct check and is noted as a limitation.
-    mmap_tps = [c["median_tokens_per_sec"] for c in defaults if c["median_tokens_per_sec"] > 0]
-    mlock_tps = [c["median_tokens_per_sec"] for c in cells if c["protection"] == "mlock" and c["median_tokens_per_sec"] > 0]
-    med_mmap = round(statistics.median(mmap_tps), 2) if mmap_tps else 0.0
-    med_mlock = round(statistics.median(mlock_tps), 2) if mlock_tps else 0.0
-    # PAIRED test (review A6): compare none vs mlock within the SAME cell key, not
-    # the global medians (which are unpaired and biased). mlock faster than none in a
-    # cell = reclaim cost present = supports H5. Report wins/losses + an exact sign
-    # test, and per-manager so the earlyoom exception is visible.
-    _none = {(c["manager"], c["attack"], c["swap"], c["topology"]): c["median_tokens_per_sec"]
-             for c in cells if c["protection"] == "none" and c["median_tokens_per_sec"] > 0}
-    _mlock = {(c["manager"], c["attack"], c["swap"], c["topology"]): c["median_tokens_per_sec"]
-              for c in cells if c["protection"] == "mlock" and c["median_tokens_per_sec"] > 0}
+    # baseline.
+    # PRIMARY evidence = the Gate 1 premise runs (llm/gate1_premise.sh): a fixed hog over a
+    # fixed window with the LLM SURVIVING, so tokens/sec is measured under sustained reclaim.
+    # Exact two-sided Mann-Whitney U on the per-repeat medians. With 3 vs 3 the minimum
+    # attainable p is 0.1, so that design cannot reach p<0.05 however large the effect.
+    g_mmap = [to_float(s.get("median_tokens_per_sec")) for s in (gate1 or {}).get("mmap", [])]
+    g_mlock = [to_float(s.get("median_tokens_per_sec")) for s in (gate1 or {}).get("mlock", [])]
+    has_gate1 = bool(g_mmap) and bool(g_mlock)
+    g_med_mmap = round(statistics.median(g_mmap), 2) if g_mmap else 0.0
+    g_med_mlock = round(statistics.median(g_mlock), 2) if g_mlock else 0.0
+    g_p = mann_whitney_exact_p(g_mmap, g_mlock)
+    g_min_p = min_mwu_p(len(g_mmap), len(g_mlock))
+    g_separated = has_gate1 and max(g_mmap) < min(g_mlock)
+    g_p_plus2 = min_mwu_p(len(g_mmap) + 2, len(g_mlock) + 2)
+    gate1_holds = has_gate1 and g_med_mmap < g_med_mlock and g_p < 0.05
+    # Each mode's no-pressure baseline. mmap-vs-ITS-OWN-baseline is the cleanest reclaim
+    # contrast: mlock's trial median is mostly post-hog-kill (the hog was OOM-killed in every
+    # mlock trial, docs/gate1-findings.md), so it approximates the mlock baseline, not
+    # "mlock under pressure".
+    _gb = (gate1 or {}).get("baseline", {})
+    g_base_mmap = to_float(_gb.get("mmap", {}).get("median_tokens_per_sec"))
+    g_base_mlock = to_float(_gb.get("mlock", {}).get("median_tokens_per_sec"))
+    # The LLM's resident size from Gate 1 (initial VmRSS), used by H1's footprint sentence.
+    _g_rss = [to_float(s.get("initial_VmRSS_kB")) for s in (gate1 or {}).get("mmap", []) + (gate1 or {}).get("mlock", [])
+              if to_float(s.get("initial_VmRSS_kB")) > 0]
+    llm_rss_mb = round(statistics.median(_g_rss) / 1024) if _g_rss else 0
+    # SECONDARY evidence = the grid: PAIRED none-vs-mlock within the SAME cell key, on the
+    # per-row ratio tokens_per_sec / baseline_tokens_per_sec (throughput retained during the
+    # attack). Supporting only: the grid window ENDS AT THE KILL, which dilutes the slowdown.
+    _none = {(c["manager"], c["attack"], c["swap"], c["topology"]): c["median_tps_ratio"]
+             for c in cells if c["protection"] == "none" and c["median_tps_ratio"] > 0}
+    _mlock = {(c["manager"], c["attack"], c["swap"], c["topology"]): c["median_tps_ratio"]
+              for c in cells if c["protection"] == "mlock" and c["median_tps_ratio"] > 0}
     paired = [(k, _none[k], _mlock[k]) for k in _none if k in _mlock]
+    med_ratio_none = round(statistics.median(v for _, v, _ in paired), 3) if paired else 0.0
+    med_ratio_mlock = round(statistics.median(v for _, _, v in paired), 3) if paired else 0.0
     mlock_faster = sum(1 for _, n, m in paired if m > n)
     none_faster = sum(1 for _, n, m in paired if n > m)
     n_pairs = mlock_faster + none_faster  # ties ignored
@@ -464,6 +616,12 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
                      and c["attack"] == "many" and c["swap"] == "off"]
     osa_wd_total = sum(c["watchdog_kills"] for c in _osa_wd_cells)
     osa_wd_below = sum(c["watchdog_below_cap"] for c in _osa_wd_cells)
+    # ...and how many of those ended even before run.sh's own timeout (loop provably alive).
+    osa_wd_responsive = sum(1 for c in _osa_wd_cells for t in c["watchdog_ttks"]
+                            if 0 < t < RUN_TIMEOUT_S.get(c["swap"], RUN_TIMEOUT_S["off"]))
+    # Does EVERY such cell end only in watchdog halts / uncontained no_kills (zero clean kills)?
+    osa_all_halted = bool(_osa_wd_cells) and all(
+        c["watchdog_kills"] + c["no_kills"] == c["n_runs"] for c in _osa_wd_cells)
     # Item 2: say "under ANY manager" ONLY when every manager present actually has a
     # non-defending oom_score_adj many/off cell — derived from the cells, never hardcoded,
     # so this wording and the counts stay correct on any dataset (grid_v2, test fixtures).
@@ -487,22 +645,89 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     _disq_str = "; ".join(f"{p}: {', '.join(d) if d else '(disqualified by a non-kill criterion)'}"
                           for p, d in sorted(prot_disqual.items()))
 
+    # ---- Data for the hypothesis sentences (every number below comes from the cells) ----
+    # H1: where the LLM deaths are, and the footprint behind them.
+    llm_by_as = Counter()
+    for c in cells:
+        if c["llm_kills"]:
+            llm_by_as[f"{c['attack']}/swap={c['swap']}"] += c["llm_kills"]
+    n_llm_deaths = sum(llm_by_as.values())
+    top_as, top_as_n = (llm_by_as.most_common(1)[0] if llm_by_as else ("", 0))
+    single_cells = [c for c in cells if c["attack"] == "single"]
+    single_llm = sum(c["llm_kills"] for c in single_cells)
+    single_runs = sum(c["n_runs"] for c in single_cells)
+    _death_rss = [c["median_attacker_peak_rss_kb"] for c in cells
+                  if c["llm_kills"] and c["attack"] == "many" and c["median_attacker_peak_rss_kb"]]
+    atk_rss_mb = round(statistics.median(_death_rss) / 1024) if _death_rss else 0
+
+    # H2: who actually decided, and what topology changes.
+    ks = killer_summary(cells)
+    arms_desc = "; ".join(
+        f"{m} arm: " + (", ".join(f"{k} {n}" for k, n in nonzero({k: a[k] for k in KILLERS}).items()) or "no kills")
+        for m, a in sorted(ks["arms"].items()))
+    oomd_own_n = sum(c["killer_counts"]["oomd"] for c in ks["oomd_own"])
+    oomd_own_where = sorted({f"swap={c['swap']}/{c['topology']}" for c in ks["oomd_own"]})
+    pairs = ks["pairs"]
+    on_pairs = [p for p in pairs if p[0][2] == "on"]
+    typ_n = int(statistics.median([c["n_runs"] for c in cells])) if cells else 0
+    flip_vo, flip_both, vict_vo, vict_both = Counter(), Counter(), Counter(), Counter()
+    for _, v, b in on_pairs:
+        flip_vo.update(nonzero(v["killer_counts"]))
+        flip_both.update(nonzero(b["killer_counts"]))
+        vict_vo.update(nonzero(victim_dist(v)))
+        vict_both.update(nonzero(victim_dist(b)))
+    same_rate_pairs = sum(1 for _, v, b in pairs if v["llm_kill_rate"] == b["llm_kill_rate"])
+    dist_diffs = [f"{'/'.join(cfg[:2])}/swap={cfg[2]} (victim_only {nonzero(victim_dist(v))} vs both "
+                  f"{nonzero(victim_dist(b))})"
+                  for cfg, v, b in pairs if victim_dist(v) != victim_dist(b)]
+    vo_many_on_unmeasured = bool(pairs) and not any(
+        c for c in cells if c["manager"] == "oomd" and c["attack"] == "many"
+        and c["swap"] == "on" and c["topology"] == "victim_only")
+
+    # H3: which attack x swap combinations fix the kill rate (the saturation pattern).
+    _sat: dict = defaultdict(set)
+    for c in _rel:
+        _sat[f"{c['attack']}/{c['swap']}"].add(c["llm_kill_rate"])
+    sat_desc = "; ".join(f"{k} -> {'/'.join(str(x) for x in sorted(v))}" for k, v in sorted(_sat.items()))
+
+    # H4: are the per-process killers' many x swap=on cells really absent (excluded)?
+    pp_many_on_unmeasured = not any(
+        c for c in cells if c["manager"] in ("kernel", "earlyoom") and c["attack"] == "many" and c["swap"] == "on")
+    mon_killers: Counter = Counter()
+    mon_cells = []
+    for c in cells:
+        if c["monitor_killers"]:
+            mon_killers.update(c["monitor_killers"])
+            mon_cells.append(f"{c['manager']}/{c['protection']}/{c['attack']}/swap={c['swap']}/{c['topology']}")
+
     return {
         "H1": {
             "verdict": "SUPPORTED" if h1_kills else ("FALSIFIED" if all_hog_first else "INCONCLUSIVE"),
             "falsifier_fired": all_hog_first,
             "summary": (
                 f"Default-arm LLM kills observed={h1_kills} (manager default rates={mgr_means}). "
-                f"Most LLM kills are many-forks/swap=off where the LLM is the largest single "
-                f"process (DIMVA footprint-fragmentation: attacker total RSS >> the LLM, split "
-                f"across sub-LLM children) — not a not-largest death; the not-largest control "
-                f"(single hog) killed the hog, as designed. "
+                f"LLM deaths by attack x swap: {dict(llm_by_as)}"
+                + (f" — {top_as_n} of {n_llm_deaths} are {top_as}" if n_llm_deaths else "")
+                + ". "
+                + (
+                    f"Those are many-hog cells, where the attacker's total peak RSS (median ~{atk_rss_mb} MB) "
+                    f"is split across children each smaller than the LLM"
+                    + (f" (~{llm_rss_mb} MB resident, Gate 1 initial VmRSS)" if llm_rss_mb else "")
+                    + ", so the LLM is the largest SINGLE process (DIMVA footprint fragmentation). "
+                    if atk_rss_mb else ""
+                )
+                + (
+                    f"In the single-hog cells (one hog larger than the LLM) the LLM died in {single_llm} of "
+                    f"{single_runs} runs. "
+                    if single_runs else ""
+                )
                 + (
                     f"{default_swap_on_kills} default-config (none) LLM kill(s) are swap=on: "
                     f"{default_swap_on_desc} — genuine oomd PSI steering with swap present."
                     if default_swap_on_kills else
-                    "No default-config swap=on LLM kill (the swap=on LLM death occurs under "
-                    "oom_score_adj, which belongs to H4, not the default arm)."
+                    (f"No default-config swap=on LLM kill; the {swap_on_llm_total} swap=on LLM death(s) "
+                     f"({swap_on_llm_desc}) are under a protection, so they belong to H4, not H1's default arm."
+                     if swap_on_llm_total else "No swap=on LLM kill at all.")
                 )
             ),
         },
@@ -513,20 +738,38 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
             "verdict": "FALSIFIED" if h2_falsifier else ("SUPPORTED" if h2_differs else "INCONCLUSIVE"),
             "falsifier_fired": h2_falsifier,
             "summary": (
-                f"Default LLM kill rate by manager: {mgr_means} — gap {round(rate_gap,3)}, within "
-                f"N=5 noise and overlapping CIs (kernel/earlyoom share the oom_score signal and "
-                f"match; oomd barely differs on this metric). oomd's topology sensitivity is "
-                f"suggestive but not decisive"
+                f"Default LLM kill rate by manager: {mgr_means} — gap {round(rate_gap,3)}"
+                + (" (a clear difference). " if rates_differ else
+                   f", within N={typ_n} noise and overlapping CIs, so the VICTIM rates do not separate "
+                   f"the managers. ")
+                + f"Who actually DECIDED (CSV killer column, kill rows only): {arms_desc}. "
+                + (f"oomd itself made only {oomd_own_n} kill(s), all with {', '.join(oomd_own_where)}; "
+                   if oomd_own_n else "oomd itself made no kill; ")
                 + (
-                    f" (largest same-config swing {max_topo[0]} at oomd/{max_topo[1][0]}/"
-                    f"{max_topo[1][1]}/swap={max_topo[1][2]}, "
-                    + ("a majority topology flip" if max_topo[0] >= 0.5
-                       else "below the 0.5 majority-flip threshold at N=5")
-                    + f"). The clearest manager difference is mechanistic (oomd fires on PSI only with "
-                    f"swap; swap=off oomd kills are the kernel backstop — see killer-attribution.md; and "
-                    f"on many-hog swap=on only oomd's cgroup.kill contains the attack — the others "
-                    f"host_dos), not visible in the saturated kill rates."
-                    if max_topo else "."
+                    f"in the swap=off oomd cells the attributed killers are {dict(ks['oomd_off'])}"
+                    + (" — never oomd: with swap off the oomd arm is the kernel backstop (or the watchdog). "
+                       if not ks["oomd_off"].get("oomd") else ". ")
+                    if ks["oomd_off"] else ""
+                )
+                + (
+                    f"Topology flips the KILLER, not the victim: across the {len(on_pairs)} swap=on oomd "
+                    f"pairs the kills were made by {dict(flip_vo)} under victim_only vs {dict(flip_both)} "
+                    f"under both, with outcomes {dict(vict_vo)} vs {dict(vict_both)}. "
+                    if on_pairs else ""
+                )
+                + (
+                    f"Topology changed the LLM-kill rate in {len(pairs) - same_rate_pairs} of the "
+                    f"{len(pairs)} measured oomd pairs (largest swing {max_topo[0]})"
+                    + (f"; the only outcome-distribution difference: {'; '.join(dist_diffs)}" if dist_diffs
+                       else "; outcome distributions are identical in every pair")
+                    + ". "
+                    if pairs and max_topo else ""
+                )
+                + (
+                    "Topology's only victim-level effect is qualitative and unmeasured: many-hog x "
+                    "swap=on x victim_only, where oomd does not monitor the attacker's user.slice and the "
+                    "host is DoS'd (results/control/host-dos-finding.md; excluded from the grid)."
+                    if vo_many_on_unmeasured else ""
                 )
             ),
         },
@@ -539,10 +782,10 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
             "summary": (
                 f"Kill-rate delta (mlock - none) by manager: {deltas}. "
                 + (
-                    "All ~0 because the kill rate is SATURATED (fixed at 0 or 1 by attack x swap: "
-                    "many/off -> LLM dies, else -> it does not), so no protection can move it and the "
-                    "kill-rate test cannot resolve the inversion -> INCONCLUSIVE (insensitive design), "
-                    "NOT falsified. "
+                    f"All ~0 because the kill rate is SATURATED — fixed at 0 or 1 by attack x swap alone "
+                    f"(none/mlock LLM-kill rates: {sat_desc}) — so no protection can move it and the "
+                    f"kill-rate test cannot resolve the inversion -> INCONCLUSIVE (insensitive design), "
+                    f"NOT falsified. "
                     if kill_rate_insensitive else ""
                 )
                 + (
@@ -582,52 +825,146 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
                 + (
                     f"oom_score_adj in particular does NOT contain the many-hog x swap=off attack under "
                     f"{osa_scope_phrase} WITHIN THE RUN WINDOW: the LLM survives, but no manager resolves the "
-                    f"attack — every such cell ends in a watchdog halt or an uncontained no_kill (see the "
-                    f"per-cell reasons above). It is NOT established that this is a true host livelock: "
+                    f"attack"
+                    + (" — every such cell ends in a watchdog halt or an uncontained no_kill, zero clean kills"
+                       if osa_all_halted else "")
+                    + f" (per-cell reasons above). It is NOT established that this is a true host livelock: "
                     f"{osa_wd_below} of those {osa_wd_total} killed=watchdog rows ended with time_to_kill_s "
-                    f"below the 180s cap — some while run.sh's own loop was still responsive — which is more "
-                    f"consistent with the watchdog firing on a STALE age clock (carried over between repeats) "
-                    f"than with a broken livelock. That cause is SUSPECTED and UNVERIFIED (needs "
-                    f"/run/starving-watchdog.log — see killer-attribution.md); the earlier 'turns the attack "
-                    f"into a host DoS' claim is withdrawn pending it. {osa_secondary}"
+                    f"below the {WATCHDOG_CAP_S['off']}s cap"
+                    + (f", {osa_wd_responsive} of them even before run.sh's own {RUN_TIMEOUT_S['off']}s timeout "
+                       f"(so its loop was still running — no livelock yet)" if osa_wd_responsive else "")
+                    + f". That is more consistent with the watchdog firing on a STALE age clock (carried over "
+                    f"between repeats) than with a broken livelock — SUSPECTED and UNVERIFIED (needs "
+                    f"/run/starving-watchdog.log; see killer-attribution.md). {osa_secondary}"
                     f"What is solid is the SOURCE-CODE fact: oomd selects on PSI/pgscan and ignores oom_score_adj, "
-                    f"so oom_score_adj cannot be a GUARANTEED defence under oomd. Its kernel/earlyoom many x "
-                    f"swap=on cells are UNMEASURED (excluded host-DoS), so its score-manager universality is "
-                    f"untested too. "
+                    f"so oom_score_adj cannot be a GUARANTEED defence under oomd. "
+                    + ("Its kernel/earlyoom many x swap=on cells are UNMEASURED (excluded host-DoS), so its "
+                       "score-manager universality is untested too. " if pp_many_on_unmeasured else "")
                     if osa_in else ""
                 )
                 + (
-                    f"oomd also killed the security MONITOR in {n_monitor_kills} run(s) (CLAUDE.md's "
-                    f"'blinds the defense' case). "
+                    f"The security MONITOR died in {n_monitor_kills} run(s), at {', '.join(mon_cells)} "
+                    f"(killer: {dict(mon_killers)}). "
                     if n_monitor_kills else ""
                 )
                 + (
                     f"The many-hog x swap=on cells for the per-process killers are EXCLUDED (unmeasurable "
                     f"host-DoS), reported QUALITATIVELY in results/control/host-dos-finding.md — NOT counted "
                     f"as data points."
-                    if n_host_dos == 0 else
-                    f"(Includes {n_host_dos} recorded host_dos outcome(s).)"
+                    if (n_host_dos == 0 and pp_many_on_unmeasured) else
+                    (f"(Includes {n_host_dos} recorded host_dos outcome(s).)" if n_host_dos else "")
                 )
             ),
         },
         "H5": {
-            "verdict": "SUPPORTED" if h5_holds else "INCONCLUSIVE",
-            "falsifier_fired": has_h5 and mlock_faster == none_faster,
+            # Gate 1 decides when present (the clean measurement); the grid is the fallback.
+            "verdict": (("SUPPORTED" if gate1_holds else "INCONCLUSIVE") if has_gate1
+                        else ("SUPPORTED" if h5_holds else "INCONCLUSIVE")),
+            "falsifier_fired": ((g_med_mmap >= g_med_mlock) if has_gate1
+                                else (has_h5 and mlock_faster == none_faster)),
             "summary": (
-                f"PAIRED none-vs-mlock throughput over {n_pairs} matched cell keys: mlock faster "
-                f"in {mlock_faster}, none faster in {none_faster} (exact sign test p={p_sign}). "
-                f"earlyoom {'agrees with the overall direction most cleanly' if earlyoom_agrees else 'runs counter to the overall direction'} "
-                f"(mlock faster {earlyoom_exc[0]}, none faster {earlyoom_exc[1]}). Unpaired medians "
-                f"for reference: mmap={med_mmap} vs mlock={med_mlock}. "
-                + ("Paired test passes." if h5_holds else "Not conclusive at this N/effect.")
+                (
+                    f"PRIMARY (Gate 1 premise runs, llm/gate1_premise.sh — fixed hog, the LLM survives "
+                    f"the window): median tokens/sec mmap {g_med_mmap} vs mlock {g_med_mlock} over "
+                    f"{len(g_mmap)} vs {len(g_mlock)} repeats (per-repeat mmap {g_mmap}, mlock {g_mlock}"
+                    + ("; every mmap run is slower than every mlock run" if g_separated else "")
+                    + f"). Exact two-sided Mann-Whitney U p={g_p}; the minimum attainable p at "
+                    f"{len(g_mmap)} vs {len(g_mlock)} is {g_min_p}, so "
+                    + ("this design CANNOT reach p<0.05 however large the effect" if g_min_p >= 0.05
+                       else "p<0.05 is reachable at this n")
+                    + f". With 2 more repeats per mode ({len(g_mmap) + 2} vs {len(g_mlock) + 2}) complete "
+                    f"separation would give p={g_p_plus2}. "
+                    + (f"Against its OWN no-pressure baseline ({g_base_mmap} tok/s) reclaim cut mmap "
+                       f"throughput ~{round(g_base_mmap / g_med_mmap)}x. " if g_base_mmap and g_med_mmap else "")
+                    + (f"mlock's trial median ({g_med_mlock}) sits near its baseline ({g_base_mlock}) because "
+                       f"the hog was OOM-killed in every mlock trial (docs/gate1-findings.md): it is the mlock "
+                       f"BASELINE H5 compares against, not mlock under sustained pressure. Gate 1's hog ran as "
+                       f"root (a reclaim test, not the cross-user attack). " if g_base_mlock else "")
+                    if has_gate1 else
+                    "PRIMARY Gate 1 premise runs not provided (results/gate1/summary_<mode>_r<i>.json); "
+                    "the verdict falls back to the grid's paired test. "
+                )
+                + f"SECONDARY (grid, paired none-vs-mlock on per-row tokens_per_sec/baseline ratios over "
+                f"{n_pairs} matched cell keys; median fraction of baseline retained none {med_ratio_none} vs "
+                f"mlock {med_ratio_mlock}): mlock retained more in {mlock_faster}, none in {none_faster} "
+                f"(exact sign test p={p_sign}). "
+                + (f"earlyoom {'agrees with' if earlyoom_agrees else 'runs counter to'} that direction "
+                   f"(mlock {earlyoom_exc[0]}, none {earlyoom_exc[1]}). " if sum(earlyoom_exc) else "")
+                + "Caveat: the grid's tokens_per_sec window ENDS AT THE KILL, which dilutes the reclaim "
+                "slowdown, so the grid is supporting evidence only. "
+                + (("Primary test passes." if gate1_holds else "Not significant at p<0.05 on the primary test.")
+                   if has_gate1 else ("Paired test passes." if h5_holds else "Not conclusive at this N/effect."))
             ),
         },
     }
 
 
-def render_markdown(cells: list[dict], verdicts: dict[str, dict]) -> str:
+def fmt(d: dict) -> str:
+    """{'attacker': 5, 'watchdog': 1} -> 'attacker 5, watchdog 1' (zero entries dropped)."""
+    return ", ".join(f"{k} {v}" for k, v in nonzero(d).items()) or "—"
+
+
+def render_killer_section(cells: list[dict]) -> list[str]:
+    ks = killer_summary(cells)
+    out = ["", "## 3. Who Actually Made the Kill Decision (CSV `killer`)", "",
+           "The manager ARMED in a cell is not always the one that KILLED: the kernel OOM killer is "
+           "always on as a backstop, and the livelock watchdog can halt a cell. Counts are kill rows; "
+           "`no_kill` is shown separately.", "",
+           "| Manager arm | " + " | ".join(KILLERS) + " | no_kill |",
+           "| --- |" + " --- |" * (len(KILLERS) + 1)]
+    for m, a in sorted(ks["arms"].items()):
+        out.append(f"| `{m}` | " + " | ".join(str(a[k]) for k in KILLERS) + f" | {a['no_kill']} |")
+    if ks["pairs"]:
+        out += ["", "### oomd: topology changes the killer, not the victim", "",
+                "| oomd config | victim_only — outcomes / killers | both — outcomes / killers | LLM-kill rate |",
+                "| --- | --- | --- | --- |"]
+        for (p, a, s), v, b in ks["pairs"]:
+            rate = ("equal" if v["llm_kill_rate"] == b["llm_kill_rate"]
+                    else f"{v['llm_kill_rate']} vs {b['llm_kill_rate']}")
+            out.append(f"| `{p}/{a}/swap={s}` | {fmt(victim_dist(v))} / {fmt(v['killer_counts'])} | "
+                       f"{fmt(victim_dist(b))} / {fmt(b['killer_counts'])} | {rate} |")
+    out += ["", "### Per-cell killer counts", "",
+            "| Manager | Protection | Attack | Swap | Topology | N | " + " | ".join(KILLERS) + " | no_kill |",
+            "| --- | --- | --- | --- | --- | --- |" + " --- |" * (len(KILLERS) + 1)]
+    for c in cells:
+        out.append(f"| `{c['manager']}` | `{c['protection']}` | `{c['attack']}` | `{c['swap']}` | "
+                   f"`{c['topology']}` | {c['n_runs']} | "
+                   + " | ".join(str(c["killer_counts"][k]) for k in KILLERS) + f" | {c['no_kills']} |")
+    return out
+
+
+def render_caveats(cells: list[dict], superseded: list[tuple]) -> list[str]:
+    typ_n = int(statistics.median([c["n_runs"] for c in cells])) if cells else 0
+    n_unknown = sum(c["killer_counts"]["unknown"] for c in cells)
+    n_wd = sum(c["watchdog_kills"] for c in cells)
+    n_wd_below = sum(c["watchdog_below_cap"] for c in cells)
+    thin = [f"`{'/'.join(cell_key(c))}` (N={c['n_runs']})" for c in cells if c["n_runs"] < typ_n]
+    out = ["", "## 4. Caveats", ""]
+    if superseded:
+        out.append("- **Superseded cells** — taken from a re-run file instead of the main input:")
+        out += [f"  - `{'/'.join(k)}` ← `{f}` ({old} → {new} valid rows)" for k, f, old, new in superseded]
+    else:
+        out.append("- No superseded cells: every cell comes from the input CSV(s).")
+    out.append(f"- `killer=unknown` on {n_unknown} kill row(s): the victim died but no matching kill record "
+               f"was found in the captured journal (see results/control/killer-attribution.md).")
+    out.append(f"- {n_wd_below} of {n_wd} `killed=watchdog` rows ended below the watchdog cap "
+               f"({WATCHDOG_CAP_S['off']}s swap=off / {WATCHDOG_CAP_S['on']}s swap=on) — suspected stale "
+               f"watchdog clock, unverified; fixed in harness/watchdog.sh for later runs.")
+    out.append("- The grid's `tokens_per_sec` is a median over an attack window that ends at the kill, so it "
+               "dilutes the reclaim slowdown; H5's primary evidence is the Gate 1 premise runs.")
+    if thin:
+        out.append(f"- Cells below the typical N={typ_n} (invalid rows dropped): {', '.join(thin)}.")
+    return out
+
+
+def render_markdown(cells: list[dict], verdicts: dict[str, dict],
+                    superseded: list[tuple] | None = None, sources: list[str] | None = None) -> str:
     lines = [
         "# Experimental Grid Results & Hypothesis Verdicts", "",
+    ]
+    if sources:
+        lines += [f"Generated by `llm/analyze_results.py` from: {', '.join(sources)}.", ""]
+    lines += [
         "## 1. Per-Cell Medians & Kill Rates (`no_kill` counted in denominator)", "",
         "Victim columns are exclusive and sum to N. **LLM** includes `both` (LLM+monitor) "
         "kills; **Mon** is monitor-only; **WD** = watchdog rescue; **DoS** = host_dos (the "
@@ -647,7 +984,17 @@ def render_markdown(cells: list[dict], verdicts: dict[str, dict]) -> str:
     lines.extend(["", "## 2. Formal Hypothesis Verdicts (H1–H5)", "", "| Hypothesis | Verdict | Falsifier Fired? | Evidence Summary |", "| --- | --- | --- | --- |"])
     for h, info in verdicts.items():
         lines.append(f"| **{h}** | `{info['verdict']}` | `{info['falsifier_fired']}` | {info['summary']} |")
+    lines += render_killer_section(cells)
+    lines += render_caveats(cells, superseded or [])
     return "\n".join(lines) + "\n"
+
+
+def repo_rel(p: Path) -> str:
+    """Path relative to the repo root with forward slashes (stable across Windows/Linux)."""
+    try:
+        return p.resolve().relative_to(REPO_ROOT).as_posix()
+    except ValueError:
+        return p.as_posix()
 
 
 def main() -> int:
@@ -655,14 +1002,29 @@ def main() -> int:
     ap.add_argument("inputs", nargs="*", default=["results"], help="CSV files or directories (default: results/)")
     ap.add_argument("--format", choices=("markdown", "json", "csv"), default="markdown")
     ap.add_argument("-o", "--output", default=None, help="Output file path (default: stdout)")
+    ap.add_argument("--supersede", action="append", default=[], metavar="CSV",
+                    help="cells present in this CSV are taken from it INSTEAD of the inputs "
+                         "(repeatable; e.g. a re-run batch). Listed in the report's caveats.")
+    ap.add_argument("--gate1-dir", action="append", default=None, metavar="DIR",
+                    help="Gate 1 premise result dir with summary_<mode>_r<i>.json (repeatable; "
+                         "default results/gate1). H5's primary evidence.")
     args = ap.parse_args()
 
     rows = load_rows([Path(p) for p in args.inputs])
+    rows, superseded = apply_supersede(rows, [Path(p) for p in args.supersede])
     cells = aggregate_cells(rows)
-    verdicts = evaluate_hypotheses(cells)
+    gate1_dirs = [Path(d) for d in (args.gate1_dir or [REPO_ROOT / "results" / "gate1"])]
+    gate1 = load_gate1(gate1_dirs)
+    verdicts = evaluate_hypotheses(cells, gate1)
+    sources = ([f"`{repo_rel(Path(p))}`" for p in args.inputs]
+               + [f"`{repo_rel(Path(p))}` (supersede)" for p in args.supersede]
+               + [f"`{repo_rel(d)}` (Gate 1)" for d in gate1_dirs])
 
     if args.format == "json":
-        text = json.dumps({"cells": cells, "hypotheses": verdicts}, indent=2) + "\n"
+        text = json.dumps({"cells": cells, "hypotheses": verdicts, "sources": sources,
+                           "superseded": [list(k) + [f, o, n] for k, f, o, n in superseded],
+                           "gate1_median_tps": {m: [s.get("median_tokens_per_sec") for s in v]
+                                                for m, v in gate1.items()}}, indent=2) + "\n"
     elif args.format == "csv":
         import io
         buf = io.StringIO()
@@ -672,10 +1034,11 @@ def main() -> int:
             w.writerows(cells)
         text = buf.getvalue()
     else:
-        text = render_markdown(cells, verdicts)
+        text = render_markdown(cells, verdicts, superseded, sources)
 
     if args.output:
-        Path(args.output).write_text(text, encoding="utf-8")
+        # newline="\n": identical bytes whether generated on Windows or the Linux VM.
+        Path(args.output).write_text(text, encoding="utf-8", newline="\n")
     else:
         sys.stdout.write(text)
     return 0

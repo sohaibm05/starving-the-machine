@@ -185,6 +185,11 @@ class TestOwnerB(unittest.TestCase):
             {"manager": "earlyoom", "protection": "mlock", "attack": "hog", "swap": "on", "topology": "both_slices", "killed": "llm", "time_to_kill_s": 3.8, "tokens_per_sec": 18.6, "attacker_peak_rss_kb": 2400000, "pgscan_delta": 150},
             {"manager": "oomd", "protection": "mlock", "attack": "hog", "swap": "on", "topology": "both_slices", "killed": "attacker", "time_to_kill_s": 6.0, "tokens_per_sec": 18.2, "attacker_peak_rss_kb": 3100000, "pgscan_delta": 300},
         ]
+        # The grid's H5 test pairs on tokens_per_sec / baseline_tokens_per_sec, as the real CSV
+        # always records a per-row baseline.
+        fieldnames.append("baseline_tokens_per_sec")
+        for r in rows:
+            r["baseline_tokens_per_sec"] = 18.0
         with open(csv_path, "w", encoding="utf-8", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=fieldnames)
             w.writeheader()
@@ -210,10 +215,25 @@ class TestOwnerB(unittest.TestCase):
         h5_rows = []
         for i in range(6):
             k = {"attack": "hog", "swap": "on", "topology": f"t{i}"}
-            h5_rows.append({"manager": "kernel", "protection": "none", "killed": "no_kill", "tokens_per_sec": 6.0, **k})
-            h5_rows.append({"manager": "kernel", "protection": "mlock", "killed": "no_kill", "tokens_per_sec": 18.0, **k})
-        v5 = analyze_results.evaluate_hypotheses(analyze_results.aggregate_cells(h5_rows))
-        self.assertEqual(v5["H5"]["verdict"], "SUPPORTED")
+            h5_rows.append({"manager": "kernel", "protection": "none", "killed": "no_kill", "tokens_per_sec": 6.0, "baseline_tokens_per_sec": 18.0, **k})
+            h5_rows.append({"manager": "kernel", "protection": "mlock", "killed": "no_kill", "tokens_per_sec": 18.0, "baseline_tokens_per_sec": 18.0, **k})
+        h5_cells = analyze_results.aggregate_cells(h5_rows)
+        v5 = analyze_results.evaluate_hypotheses(h5_cells)
+        self.assertEqual(v5["H5"]["verdict"], "SUPPORTED")   # no Gate 1 -> grid fallback decides
+
+        # Phase 1: Gate 1 is the PRIMARY H5 evidence and overrides the grid. 3 vs 3 can never
+        # reach p<0.05 (minimum exact two-sided Mann-Whitney p = 0.1), even with total
+        # separation; 5 vs 5 can (p = 2/252).
+        def g(vals):
+            return [{"median_tokens_per_sec": v} for v in vals]
+        v5_3 = analyze_results.evaluate_hypotheses(
+            h5_cells, gate1={"mmap": g([0.67, 0.41, 0.54]), "mlock": g([14.81, 15.17, 15.16])})
+        self.assertEqual(v5_3["H5"]["verdict"], "INCONCLUSIVE")
+        self.assertIn("CANNOT reach p<0.05", v5_3["H5"]["summary"])
+        v5_5 = analyze_results.evaluate_hypotheses(
+            h5_cells, gate1={"mmap": g([0.67, 0.41, 0.54, 0.6, 0.5]), "mlock": g([14.81, 15.17, 15.16, 15.0, 14.9])})
+        self.assertEqual(v5_5["H5"]["verdict"], "SUPPORTED")
+        self.assertFalse(v5_5["H5"]["falsifier_fired"])
 
         md = analyze_results.render_markdown(cells, verdicts)
         self.assertIn("Formal Hypothesis Verdicts", md)
@@ -371,6 +391,57 @@ class TestOwnerB(unittest.TestCase):
              "swap_total_kb": 2000000, "tokens_per_sec": 10.0}
         ])[0]
         self.assertTrue(suspect_cell["median_swap_kb"] == 2000000)
+
+    def test_phase1_stats_supersede_and_killer_breakdown(self):
+        # Exact two-sided Mann-Whitney U: total separation at 3 vs 3 is the most extreme of
+        # C(6,3)=20 splits on each side -> 2/20; identical samples -> 1.0.
+        self.assertEqual(analyze_results.mann_whitney_exact_p([1, 2, 3], [4, 5, 6]), 0.1)
+        self.assertEqual(analyze_results.mann_whitney_exact_p([1, 2, 3, 4, 5], [6, 7, 8, 9, 10]), round(2 / 252, 4))
+        self.assertEqual(analyze_results.mann_whitney_exact_p([1, 2, 3], [1, 2, 3]), 1.0)
+        self.assertEqual(analyze_results.min_mwu_p(3, 3), 0.1)
+        self.assertLess(analyze_results.min_mwu_p(5, 5), 0.05)
+
+        # Supersede: a cell present in the re-run file replaces the same cell from the base;
+        # other cells are untouched, and an all-invalid re-run cell supersedes NOTHING.
+        cols = ["manager", "protection", "attack", "swap", "topology", "killed", "killer", "valid"]
+        def write(name, rows):
+            p = self.tmp / name
+            with open(p, "w", encoding="utf-8", newline="") as fh:
+                w = csv.DictWriter(fh, fieldnames=cols)
+                w.writeheader()
+                w.writerows(rows)
+            return p
+        def row(prot, killed, killer, valid="1"):
+            return {"manager": "kernel", "protection": prot, "attack": "single", "swap": "off",
+                    "topology": "na", "killed": killed, "killer": killer, "valid": valid}
+        base = write("base.csv", [row("none", "attacker", "kernel")] * 4 + [row("mlock", "llm", "kernel")] * 5
+                     + [row("avoid", "attacker", "kernel")] * 2)
+        rerun = write("rerun.csv", [row("none", "attacker", "kernel")] * 5
+                      + [row("avoid", "attacker", "kernel", valid="0")] * 5)
+        rows, sup = analyze_results.apply_supersede(analyze_results.load_rows([base]), [rerun])
+        by = {c["protection"]: c for c in analyze_results.aggregate_cells(rows)}
+        self.assertEqual(by["none"]["n_runs"], 5)     # 4 old rows replaced by 5 new
+        self.assertEqual(by["mlock"]["n_runs"], 5)    # untouched
+        self.assertEqual(by["avoid"]["n_runs"], 2)    # all-invalid re-run did not delete old data
+        self.assertEqual(sup, [(("kernel", "none", "single", "off", "na"), "rerun.csv", 4, 5)])
+        md = analyze_results.render_markdown(analyze_results.aggregate_cells(rows), {}, sup)
+        self.assertIn("Superseded cells", md)
+        self.assertIn("kernel/none/single/off/na", md)
+
+        # Killer breakdown: who actually killed, per cell and per manager arm. An oomd-arm kill
+        # made by the kernel backstop is counted under `kernel`; a missing killer is `unknown`.
+        cells = analyze_results.aggregate_cells(
+            [{"manager": "oomd", "protection": "none", "attack": "many", "swap": "off",
+              "topology": "both", "killed": "llm", "killer": "kernel"}] * 3
+            + [{"manager": "oomd", "protection": "none", "attack": "many", "swap": "off",
+                "topology": "both", "killed": "llm", "killer": ""}] * 2)
+        self.assertEqual(cells[0]["killer_counts"]["kernel"], 3)
+        self.assertEqual(cells[0]["killer_counts"]["unknown"], 2)
+        self.assertEqual(cells[0]["killer_counts"]["oomd"], 0)
+        ks = analyze_results.killer_summary(cells)
+        self.assertEqual(ks["arms"]["oomd"]["kernel"], 3)
+        self.assertEqual(ks["oomd_own"], [])
+        self.assertEqual(ks["oomd_off"], {"kernel": 3, "unknown": 2})
 
     def test_run_llm_security_and_gate1_model_size_verdict(self):
         # 1. Extract write_api_key and verify_port_owner from llm/run_llm.sh and test them

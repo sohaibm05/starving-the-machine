@@ -94,9 +94,59 @@ attacker's cgroup. `killer=oomd` is correct here.
 3. **Fix applied and RELABELLED** (`run.sh`): the oomd arm now captures the kernel journal
    as well, so `parse_kills` attributes kernel-backstop kills to `kernel`. The relabel has
    been carried out — `results/grid_v3.csv` records **no** `killer=oomd` for the swap=off oomd
-   cells: every attributed kill there is `kernel` (73) or the livelock watchdog (10), never
+   cells: every attributed kill there is `kernel` (72 valid rows) or the livelock watchdog (10), never
    `oomd` (the remaining swap=off oomd LLM deaths are `killer=unknown` — an unattributed
    journal gap, see the attribution-gap note below). This is no longer "deferred".
+
+## Why oomd never fired under `victim_only` × swap=on — and the unobserved "oomd exposes mmap" prediction
+
+**Finding (per CLAUDE.md, a fired prediction-check, not a bug):** CLAUDE.md predicted that
+oomd would *expose* the mmapped LLM, because oomd picks the cgroup with the most reclaim and
+the LLM's clean weight pages are being reclaimed. **That was not observed.** In the 25
+`oomd / * / single / swap=on / victim_only` runs, the **kernel** killed the hog every time
+(25/25) and oomd made no kill at all — even though the LLM's cgroup *was* reclaiming heavily
+(per-cell median `pgscan_delta` 717 k–871 k; the mlock cell 32 k). oomd's own kills (48 in
+the grid) all happened under `topology=both`. (`grid_v3-analysis.md` §2 H2 and §3.)
+
+**What the harness configures** (`harness/run.sh`, oomd branch of `start_manager`): `victim_only`
+writes `ManagedOOMMemoryPressure=kill` on **system.slice** only; `both` writes it on
+user.slice too. Neither sets a limit or duration, so the oomd.conf defaults apply.
+
+**What systemd v259 does** (source at tag `v259`):
+- Defaults: `DefaultMemoryPressureLimit=60%`, `DefaultMemoryPressureDurationSec=30s`
+  (`src/oom/oomd.conf`; `man/oomd.conf.xml`: "Defaults to 60%", "Defaults to 30 seconds").
+  A unit that sets only `ManagedOOMMemoryPressure=kill` inherits them —
+  `process_managed_oom_message()` in `src/oom/oomd-manager.c` starts from
+  `limit = m->default_mem_pressure_limit` and the default duration unless the unit sets its own.
+- Trigger: the **monitored** cgroup's `memory.pressure` **`full` avg10** must exceed the limit
+  (`oomd_pressure_above()`, `src/oom/oomd-util.c`: `ctx->memory_pressure.avg10 >
+  ctx->mem_pressure_limit`) **continuously** for the duration — the hit-start timer resets the
+  moment avg10 drops back. It must also have had **recent reclaim** (`last_had_mem_reclaim`,
+  `monitor_memory_pressure_contexts_handler()` in `oomd-manager.c`).
+- Victim: a **descendant of the monitored cgroup**, chosen by most reclaim activity
+  (`oomd_kill_by_pgscan_rate()` with the monitored path as prefix). `ManagedOOMPreference=`
+  is honoured for root-owned cgroups. oomd never reads `oom_score_adj`.
+
+**Explanation (inferred; PSI was not logged, so this is not measured):** under `victim_only`
+oomd watches only system.slice, while the hog lives in user.slice. To act, system.slice's
+*full* pressure has to stay above 60 % avg10 for 30 s straight. "Full" counts only time when
+*every* non-idle task in system.slice is stalled on memory at once. The kernel got there
+first in every run: it killed the hog once RAM+swap ran out (per-cell median time-to-kill
+**93–140 s**). So the oomd trigger evidently was not met for 30 s before that. The high
+reclaim on the LLM never mattered, because oomd only ranks the *descendants of the cgroup
+that crossed the limit*, and no monitored cgroup crossed it. Under `both`, the attacker's
+own user.slice crosses quickly and oomd kills the attacker scope at **22–53 s** (oomd made
+23/25 single-hog and 25/25 many-hog swap=on kills there). The attack then ends before the
+LLM reclaims much (LLM `pgscan` medians 0–214 k vs 717 k–871 k under `victim_only`). Either
+way oomd's reclaim-based choice never weighed the LLM against the attacker. The single oomd
+kill that hit the LLM (`oom_score_adj/many/on/both`, one `both` row) shows it *can* happen,
+but one run is anecdotal.
+
+**How to verify:** `run.sh` saved an `oomctl dump` per oomd repeat, showing each monitored
+cgroup's pressure against its limit, under `results/oomctl/` on the VM's tmpfs. None were
+committed. Copy off any that survive, and confirm the VM's oomd.conf has the defaults (both
+commands are in the Phase 2 VM batch):
+`ls /tmp/track-a/results/oomctl/` and `systemd-analyze cat-config systemd/oomd.conf`.
 
 ## Attribution gap: `killer=unknown` LLM deaths (24 / 309 valid rows)
 
