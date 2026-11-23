@@ -13,8 +13,10 @@ attacker. The managers are the kernel OOM killer, earlyoom and systemd-oomd. We 
 protections stop it, and at what cost in tokens per second. We ran a 62-cell grid (5 repeats per
 cell) on a 4 GB VM with a 1.5B-parameter model. The cells cross 3 managers, 5 protections,
 2 attacks, 2 swap settings and, for oomd, 2 monitoring topologies. A cross-user attacker that
-splits its memory into many small processes made **all three** managers kill the LLM in every
-swap-off run (H1 supported). One large hog never did (0 of 190). A sweep of child sizes shows
+splits its memory into many small processes got the LLM killed in every swap-off run, under
+every manager configuration (H1 supported). The kernel killer and earlyoom made those kills
+themselves. In the oomd arm, oomd never acted with swap off, and the always-on kernel killer
+made the kills instead. One large hog never did (0 of 190). A sweep of child sizes shows
 why: the victim flips between 64 MB and 256 MB children. The bar is the LLM's resident size
 *after* reclaim, about 115–240 MB, not its 1.2 GB start. No protection defended under all three
 managers (H4 supported). `memory.min` and `mlock` lost the LLM in every many-hog swap-off cell.
@@ -120,13 +122,21 @@ through a supersede list. The original CSV is never edited.
 
 [FIGURE: fig1_kill_rate_heatmap — LLM kill rate per cell, rows manager/protection, columns attack × swap]
 
-### 5.1 H1 — the attack works under all three managers (SUPPORTED)
+### 5.1 H1 — the attack works under every manager configuration (SUPPORTED)
 
 With no protection, the LLM-kill rate across each manager's default cells was 0.33 for kernel,
 0.33 for earlyoom and 0.29 for oomd. Every one of those kills was in a many-hog × swap-off
 cell, where the LLM died **5/5 under every manager and topology**. Across the whole grid, 75 of
 the 76 LLM deaths are many-hog × swap-off. One hog larger than the LLM killed it **0 times in
 190 runs**: with swap off the hog dies within a median of 1–6 s.
+
+"Under every manager" means every manager *configuration*, not every manager *deciding*. Of the
+75 many-hog × swap-off LLM deaths, earlyoom made 15, the kernel killer 38 and 22 have no
+surviving kill line (`killer=unknown`, §7). oomd made none. In the oomd arm all 40 deaths came
+from the kernel backstop (23 attributed, 17 unknown), because oomd never fires with swap off
+(§5.3). H1 needs only one manager to kill the LLM, and the kernel killer and earlyoom both do
+so directly, so the verdict stands. The oomd-arm deaths show that installing oomd does not
+protect the model, not that oomd chose it.
 
 ### 5.2 Why: fragmentation, measured as a dose-response
 
@@ -292,8 +302,9 @@ traversal) lets an unprivileged user make oomd kill any PID directly. That is a 
 
 ## 9. Conclusion
 
-An unprivileged, cross-user process can make every Linux OOM manager we tested kill a local
-LLM. It needs no exploit: it allocates its memory in pieces smaller than the model's
+An unprivileged, cross-user process can get a local LLM killed under every Linux OOM manager
+configuration we tested. The kernel killer and earlyoom kill it directly; with oomd installed,
+the kernel backstop does. It needs no exploit: it allocates its memory in pieces smaller than the model's
 *reclaimed* size. The managers differ less in how often the model dies than in who actually
 kills and when. Every protection fails under at least one manager, and some protections
 (`oom_score_adj`) stop the kill without stopping the attack. Memory mapping makes the model's

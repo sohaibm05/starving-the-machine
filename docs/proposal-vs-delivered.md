@@ -8,7 +8,7 @@ as proposed · ◐ done differently or partly · ✗ not done. Every "differentl
 | Proposal | Status | Delivered |
 | --- | --- | --- |
 | Three managers × protections, attack surface + latency trade-off | ✅ | `results/grid_v3.csv` (309 valid rows) + `grid_v4.csv` (8 re-run cells), analysed in `results/grid_v3-analysis.md` |
-| H1 — a default-config hog makes ≥1 manager kill the LLM | ✅ **SUPPORTED** | all three managers, but only with the many-hog attack and swap off (75 of 76 LLM deaths) |
+| H1 — a default-config hog makes ≥1 manager kill the LLM | ✅ **SUPPORTED** | every manager configuration, but only with the many-hog attack and swap off (75 of 76 LLM deaths); the kernel killer and earlyoom kill directly, while the oomd-arm deaths come from the kernel backstop |
 | H2 — managers differ in how easily they are steered | ◐ **INCONCLUSIVE** | victim rates do not separate (gap 0.047). The difference is *who decides*: oomd made its own kills only with swap on and user.slice monitored |
 | H3 — mlock inverts across managers | ◐ **INCONCLUSIVE** | kill rate saturated by attack × swap, so the falsifier (a kill-rate test) cannot resolve it; both signal halves measured (oom_score 866 vs 716, pgscan 27k vs 630k) |
 | H4 — no single protection defends against all three | ✅ **SUPPORTED** | memory_min and mlock fail 5/5 in every many/off cell; oom_score_adj keeps the LLM alive but nothing contains the attack |
