@@ -22,7 +22,8 @@
 # RESUMABLE (like run_grid.sh): a cell already holding >= REPEATS valid rows in
 # OUT is skipped, a partial one is topped up.
 #
-#   sudo ./harness/rerun_cells.sh [--repeats N] [--timeout SEC] [--out FILE] [--dry-run]
+#   sudo ./harness/rerun_cells.sh [--repeats N] [--timeout SEC] [--out FILE] [--only WORD] [--dry-run]
+#   --only WORD  run only the cells whose line contains WORD (e.g. oom_score_adj)
 # =============================================================================
 set -uo pipefail
 
@@ -32,14 +33,16 @@ REPEATS=5
 TIMEOUT=120
 OUT="${REPO_ROOT}/results/grid_v4.csv"
 DRY_RUN=0
+ONLY=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --repeats) REPEATS="$2"; shift 2 ;;
         --timeout) TIMEOUT="$2"; shift 2 ;;
         --out)     OUT="$2"; shift 2 ;;
+        --only)    ONLY="$2"; shift 2 ;;
         --dry-run) DRY_RUN=1; shift ;;
-        -h|--help) sed -n '2,24p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h|--help) sed -n '2,25p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) echo "[rerun_cells.sh] unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -61,6 +64,7 @@ CELLS=(
     "kernel    memory_min     single  off   na"
 )
 for cell in "${CELLS[@]}"; do
+    [[ -n "${ONLY}" && "${cell}" != *"${ONLY}"* ]] && continue
     # shellcheck disable=SC2086  # word-split the five fields on purpose
     run_cell ${cell}
 done
