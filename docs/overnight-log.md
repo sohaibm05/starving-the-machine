@@ -3,33 +3,58 @@
 > **Morning summary is kept at the top and rewritten as work lands.** Everything below it is
 > the running log, newest entries last. Times are the host's (+0500); the VM runs UTC.
 
-## Morning summary — STOPPED EARLY (usage limit reached ~21:35)
+## Morning summary — 2026-11-24, ~04:15 (Session 2)
 
-- **Done (all local, nothing pushed):** `70454f1` Phase 1 · `fef200c` Phase 2 scripts ·
-  `f013a3b` Phase 3 · `2a46ece` watchdog-restart fix · `c961b26` log start · `76a34a5` grid_v3
-  VM evidence (stale clock confirmed, journald drops observed, oomd duration 20 s) · `44badfd`
-  Phase 4 Mode B code · `86d412a` README reproduce + archive + report outline/viva sheet ·
-  next commit: control_not_largest.sh false-verdict fix.
-- **VM:** Phase 2 batch still RUNNING unattended (unit `starving-rerun`, launched 21:05;
-  outputs `/opt/starving-results/{grid_v4,steer_sweep}.csv`, log `rerun.log`). First result:
-  kernel/oom_score_adj/many/off repeat 1 → watchdog at 228 s (genuine cap halt). Last check
-  21:20: thrashing (CPU busy), not wedged. **No one is monitoring it now** — the check-in cron
-  was cancelled because I can no longer act on it.
-- **For you in the morning:**
-  1. `systemctl is-active starving-rerun` on the VM; when inactive, copy back:
-     `scp -i $HOME\.ssh\starving-vm_ed25519 -P 2222 researcher@127.0.0.1:/opt/starving-results/grid_v4.csv results\grid_v4.csv`
-     and `.../steer_sweep.csv results\control\steer_sweep.csv`.
-  2. Fold in: `python llm/analyze_results.py results/grid_v3.csv --supersede results/grid_v4.csv -o results/grid_v3-analysis.md`.
-  3. Mode B (code ready, untested on VM): `cd /tmp/track-a && sudo ./harness/modeb_cells.sh --out /opt/starving-results/modeB.csv`
-     (deploy `harness/run.sh harness/grid_lib.sh harness/modeb_cells.sh` from `44badfd` first).
-  4. Optional Gate 1 extra repeats — command under "Blocked / for you".
-  5. `git push`.
-- **Not done:** step 3a review beyond control_not_largest.sh + measure_tokens.py (no bug found
-  in measure_tokens.py; caveat: its oom_score folds in swap, so H3's pooled 866 vs 708 should
-  be checked per swap setting); bench_protections.sh, gate1_premise.sh, hog_many.c, docs/*.md
-  not reviewed; 3b proposal-vs-delivered, 3c report draft, 3d figures, 3e slides, 3f viva-prep
-  (20 Q) not started; Phase 2/4 results not folded in.
-- **Deadline:** Nov 26, 11:59 pm.
+**State:** all local, nothing pushed. Tests 26/26 OK at every commit. The working tree is clean
+apart from line-ending stat noise (`git diff` is empty). **One VM job is still running**
+(grid_v5, below).
+
+**Commits since you left** (on top of `074ed13`):
+`af167ed` Phase 2 results (grid_v4 + steering sweep + evidence + run.sh probe fix) ·
+`53c59c7` **retraction of "stale watchdog clock"** + ttk fix + steering/ring-buffer write-ups ·
+`262629f` Mode B results · `ed5685d` `rerun_cells.sh --only` · `09a2081` 3a review ·
+`e108039` proposal-vs-delivered + report draft · `10e52bc` make_figures.py + figure CSVs ·
+`3923483` slides outline + demo plan · `1a9900d` viva prep · (next: this summary, grid_v5 fold-in).
+
+**Headline findings tonight**
+1. **Steering dose-response:** 64 MB children → LLM dies 3/3; ≥ 256 MB → 0/12. The bar is the
+   LLM's *reclaimed* size (~115–240 MB), not 1.2 GB. At ≥ 1 GB children the LLM survives at
+   0 tok/s.
+2. **Mode B:** once in 5, oomd ranked `starving-llm.service` first by pgscan and killed it; the
+   monitor inside died with it; oomd then killed journald and snapd. This is CLAUDE.md's
+   prediction, observed with oomd's own log (rate not established, Fisher p = 1 vs Mode A).
+3. **`killer=unknown` explained:** `vm.oom_dump_tasks=1` + 256 KiB ring buffer + ~150-line
+   reports. The dmesg fallback recovered only 2 of 15.
+
+**Claims weakened (full table under Session 2):** "stale watchdog clock CONFIRMED" →
+**retracted**. Watchdog ttk values are lower bounds, and one grid_v4 `killed=attacker` row is
+false. "child smaller than the 1.2 GB LLM" → "smaller than the reclaimed LLM". Older docs'
+"H5 confirmed" → dated notes that H5 is formally INCONCLUSIVE. Sweep `attacker_peak_rss_kb`
+→ "memory requested".
+
+**Running on the VM:** unit `starving-rerun5` (launched 03:59) re-runs the 4
+`oom_score_adj,many,off` cells with the run.sh fix → `/opt/starving-results/grid_v5.csv`,
+log `rerun5.log`. It tests the retraction's diagnosis: if run.sh's probe was the bug, rows
+should now read `no_kill` at 120 s or a ttk near the watchdog age, never a sub-cap
+`attacker`/`watchdog`. First 2 repeats: `no_kill` at 120 s (consistent). Expected done ~05:30.
+If I am not around: copy it to `results/grid_v5.csv` and run
+`python llm/analyze_results.py results/grid_v3.csv --supersede results/grid_v4.csv --supersede results/grid_v5.csv -o results/grid_v3-analysis.md`.
+
+**Needs you**
+1. `git push` (I never push).
+2. **matplotlib is not installed here:** `python docs/make_figures.py` wrote only the figure
+   data CSVs. Run it where matplotlib exists to get the 5 PNGs.
+3. Decide on `vm.oom_dump_tasks=0` (system setting) if you re-run any many-hog × swap-off cell.
+4. Optional: 2 extra Gate 1 repeats per mode (command under "Blocked / for you") to give H5 a
+   usable test.
+5. Fix the demo commands flagged in `docs/slides-outline.md` (three in
+   `sohaibs-journal/demo-script.md` would fail or mislead on camera); record the demo.
+
+**Deliverables now in `docs/`:** `report-draft.md` (full prose), `proposal-vs-delivered.md`,
+`slides-outline.md` (12 slides + demo plan), `viva-prep.md` (20 Q),
+`report-outline.md` (8-Q sheet), `make_figures.py` + `figures/*.csv`.
+
+**Deadline:** Nov 26, 11:59 pm.
 
 ---
 
@@ -138,6 +163,9 @@ script (`xref.py` → `xref-output.md`). Written up in `results/control/killer-a
 | 03:41 | `starving-modeb` launched | — | Phase 4 option (a) (Phase 2 done, >2 h left): `modeb_cells.sh --out /opt/starving-results/modeB.csv`, systemd-run unit as in decision 2 |
 | 03:50 | `starving-modeb` active | modeB 6 | load 7–8; oomd/none/many/on/both repeat 1 = **killed=both, killer=oomd, 67 s** |
 | 03:55 | `starving-modeb` finished (22:54:56 UTC) | modeB 10 | copied `modeB.csv` + `evidence-modeB/` (oomd journal, LLM/monitor journal, 10 oomctl dumps) |
+| 03:59 | `starving-rerun5` launched | — | decision 9: grid_v5 test of the run.sh fix (`--only oom_score_adj`); run.sh + rerun_cells.sh deployed by scp, sha256 = HEAD |
+| ~04:05 | (ssh banner timeout) | — | thrash during a many/off cell, expected; next check OK |
+| 04:08 | active | v5 2 | repeats 1–2: `no_kill` at the 120 s timeout |
 
 ### Decisions
 6. **Phase 4: option (a), run Mode B on the VM.** Phase 2 had finished and >2 h remained.
@@ -149,6 +177,9 @@ script (`xref.py` → `xref-output.md`). Written up in `results/control/killer-a
    runs (one batch at a time). It would test the diagnosis below. `rerun_cells.sh` has no
    cell filter: `--out /opt/starving-results/grid_v5.csv` re-runs all 8 cells (~2.5 h); trim
    its cell list to the 4 `oom_score_adj,many,off` cells for a ~1 h run.
+
+9. **Ran grid_v5** (the 4 `oom_score_adj,many,off` cells × 5) once Mode B was done, to test
+   the diagnosis below with the fixed run.sh. New file only; Phase 2 authorisation.
 
 ### Findings
 1. **Stale watchdog clock — RETRACTED.** In grid_v4 every repeat had one watchdog kill at
