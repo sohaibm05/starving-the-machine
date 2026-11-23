@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# =============================================================================
+# harness/rerun_cells.sh  (Refs #32 #33)
+#
+# Re-runs a fixed list of grid_v3 cells into results/grid_v4.csv, armed and
+# breadcrumbed exactly like run_grid.sh (both use harness/grid_lib.sh), with the
+# current harness (inode-reset watchdog, dmesg attribution fallback). grid_v3.csv
+# is never touched; the analysis takes these cells from grid_v4 instead:
+#     python3 llm/analyze_results.py results/grid_v3.csv --supersede results/grid_v4.csv
+#
+# Why these cells:
+#   oom_score_adj x many x swap=off  (kernel, earlyoom, oomd victim_only + both)
+#       11/18 killed=watchdog rows ended below the 180s cap — collected before the
+#       watchdog stale-clock fix (harness/watchdog.sh inode reset).
+#   kernel/none/many/off, oomd/none/many/off (victim_only + both)
+#       killer=unknown — collected before run.sh's dmesg attribution fallback.
+#   kernel/memory_min/single/off
+#       only N=4 valid rows in grid_v3.
+#
+# RESUMABLE (like run_grid.sh): a cell already holding >= REPEATS valid rows in
+# OUT is skipped, a partial one is topped up.
+#
+#   sudo ./harness/rerun_cells.sh [--repeats N] [--timeout SEC] [--out FILE] [--dry-run]
+# =============================================================================
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+REPEATS=5
+TIMEOUT=120
+OUT="${REPO_ROOT}/results/grid_v4.csv"
+DRY_RUN=0
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --repeats) REPEATS="$2"; shift 2 ;;
+        --timeout) TIMEOUT="$2"; shift 2 ;;
+        --out)     OUT="$2"; shift 2 ;;
+        --dry-run) DRY_RUN=1; shift ;;
+        -h|--help) sed -n '2,24p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        *) echo "[rerun_cells.sh] unknown option: $1" >&2; exit 2 ;;
+    esac
+done
+[[ ${EUID:-$(id -u)} -eq 0 || "${DRY_RUN}" == "1" ]] || { echo "[rerun_cells.sh] run as root (or --dry-run)"; exit 2; }
+
+# shellcheck source=harness/grid_lib.sh
+source "${SCRIPT_DIR}/grid_lib.sh"
+[[ "${DRY_RUN}" != "1" ]] && arm_watchdog
+
+CELLS=(
+    # manager  protection     attack  swap  topology
+    "kernel    oom_score_adj  many    off   na"
+    "earlyoom  oom_score_adj  many    off   na"
+    "oomd      oom_score_adj  many    off   victim_only"
+    "oomd      oom_score_adj  many    off   both"
+    "kernel    none           many    off   na"
+    "oomd      none           many    off   victim_only"
+    "oomd      none           many    off   both"
+    "kernel    memory_min     single  off   na"
+)
+for cell in "${CELLS[@]}"; do
+    # shellcheck disable=SC2086  # word-split the five fields on purpose
+    run_cell ${cell}
+done
+
+echo "[rerun_cells.sh] done -> ${OUT}"
+echo "[rerun_cells.sh] analyse with: python3 ${REPO_ROOT}/llm/analyze_results.py results/grid_v3.csv --supersede ${OUT}"

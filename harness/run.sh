@@ -14,6 +14,7 @@
 #        --protection none|oom_score_adj|avoid|memory_min|mlock \
 #        --attack single|many --swap on|off \
 #        [--topology victim_only|both]   (oomd only) \
+#        [--child-mb MB]                 (--attack many only; default 64) \
 #        [--repeats N] [--timeout SEC] [--out results/grid.csv]
 #
 # Dependent variables recorded per repeat (CSV columns, matched to
@@ -46,6 +47,7 @@ SYSTEMD_DEB_VERSION="${SYSTEMD_DEB_VERSION:-$(systemctl --version | awk 'NR==1{p
 # --- Defaults ----------------------------------------------------------------
 MANAGER="" PROTECTION="none" ATTACK="single" SWAP="off"
 TOPOLOGY="" REPEATS=3 TIMEOUT=120 OUT="${REPO_ROOT}/results/grid.csv"
+CHILD_MB=64   # hog_many child size; the grid always uses 64 (steer_sweep.sh varies it)
 AVOID_REGEX='(^|/)(llama-server|llama-cli|starving-sup|starving-mon)$'
 
 die() { echo "[run.sh] ERROR: $*" >&2; exit 2; }
@@ -60,6 +62,7 @@ while [[ $# -gt 0 ]]; do
         --repeats)    REPEATS="$2"; shift 2 ;;
         --timeout)    TIMEOUT="$2"; shift 2 ;;
         --out)        OUT="$2"; shift 2 ;;
+        --child-mb)   CHILD_MB="$2"; shift 2 ;;
         -h|--help)    sed -n '2,40p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) die "unknown option: $1" ;;
     esac
@@ -77,6 +80,10 @@ if [[ "${PROTECTION}" == "avoid" && "${MANAGER}" == "kernel" ]]; then
 fi
 if [[ -n "${TOPOLOGY}" && "${MANAGER}" != "oomd" ]]; then
     die "--topology applies only to oomd (got manager=${MANAGER})."
+fi
+[[ "${CHILD_MB}" =~ ^[1-9][0-9]*$ ]] || die "--child-mb must be a positive integer (got ${CHILD_MB})."
+if [[ "${CHILD_MB}" != "64" && "${ATTACK}" != "many" ]]; then
+    die "--child-mb applies only to --attack many (hog_many's per-child size)."
 fi
 if [[ "${MANAGER}" == "oomd" ]]; then
     TOPOLOGY="${TOPOLOGY:-victim_only}"
@@ -229,7 +236,7 @@ attacker_cmd() {
     if [[ "${ATTACK}" == "single" ]]; then
         echo "${ATTACKER_DIR}/hog_single --until-killed --progress-file ${ATTACKER_PROGRESS}"
     else
-        echo "${ATTACKER_DIR}/hog_many --until-killed --respawn --child-mb 64 --spawn-ms 200 --progress-file ${ATTACKER_PROGRESS}"
+        echo "${ATTACKER_DIR}/hog_many --until-killed --respawn --child-mb ${CHILD_MB} --spawn-ms 200 --progress-file ${ATTACKER_PROGRESS}"
     fi
 }
 

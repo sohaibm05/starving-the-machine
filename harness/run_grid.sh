@@ -39,24 +39,11 @@ done
 
 [[ ${EUID:-$(id -u)} -eq 0 || "${DRY_RUN}" == "1" ]] || { echo "[run_grid.sh] run as root (or --dry-run)"; exit 2; }
 
-# Arm the livelock watchdog (harness/watchdog.sh) in system.slice before any cell:
-# swap=off protected-LLM cells can thrash so hard the whole VM hangs, and run.sh's
-# own timeout can't be scheduled to recover. The watchdog stays schedulable and
-# force-kills over-age hogs; run.sh drives its cap live (180s swap=off, long for
-# swap=on). Previously this lived only in a git-ignored dir, so the grid couldn't
-# be reproduced with one command.
-if [[ "${DRY_RUN}" != "1" ]]; then
-    systemctl reset-failed starving-watchdog.service 2>/dev/null || true
-    echo 180 > /run/starving-watchdog.cap 2>/dev/null || true
-    if systemd-run --unit=starving-watchdog --slice=system.slice --collect \
-            -p MemoryMin=32M -p CPUWeight=1000 -p OOMScoreAdjust=-900 \
-            /bin/bash "${SCRIPT_DIR}/watchdog.sh" >/dev/null 2>&1; then
-        echo "[run_grid.sh] livelock watchdog armed (system.slice)."
-        trap 'systemctl stop starving-watchdog.service 2>/dev/null || true' EXIT
-    else
-        echo "[run_grid.sh] WARNING: could not arm watchdog — swap=off cells may hang the VM."
-    fi
-fi
+# Watchdog arming, rows_done and run_cell (with the many-hog x swap=on exclusion) are shared
+# with rerun_cells.sh and steer_sweep.sh, so every batch is collected identically.
+# shellcheck source=harness/grid_lib.sh
+source "${SCRIPT_DIR}/grid_lib.sh"
+[[ "${DRY_RUN}" != "1" ]] && arm_watchdog
 
 # Managers / protections / attacks / swaps from CLAUDE.md. avoid is earlyoom+oomd
 # only; topology is oomd only. Decisive cells are enumerated first explicitly;
@@ -77,52 +64,6 @@ applies() {  # manager protection -> 0 if the combo is valid
     local m="$1" p="$2"
     [[ "${p}" == "avoid" && "${m}" == "kernel" ]] && return 1
     return 0
-}
-
-# Count existing VALID rows for a cell key (manager,protection,attack,swap,
-# topology). Only valid=1 rows (column 17) count toward the quota — otherwise a
-# cell whose repeats were all invalid (weights uncharged, mlock <80%, memory.min
-# ineffective, earlyoom failed) would be treated as done and never re-run.
-rows_done() {
-    local key="$1"
-    [[ -f "${OUT}" ]] || { echo 0; return; }
-    awk -F, -v k="${key}" 'NR>1 { if ($1","$2","$3","$4","$5 == k && $17 == 1) n++ } END{print n+0}' "${OUT}"
-}
-
-run_cell() {  # manager protection attack swap topology
-    local m="$1" p="$2" a="$3" s="$4" t="$5"
-    local key="${m},${p},${a},${s},${t}"
-    # Documented exclusion — the MANY-hog x swap=on cells are UNMEASURABLE for every manager
-    # EXCEPT oomd/both. Mechanism (empirically confirmed on oomd,none,many,on,victim_only and
-    # earlyoom,none,many,on): with swap on, the DIMVA many-hog attack respawns 64 MB children
-    # faster than any PER-PROCESS killer can reap them. The kernel OOM killer and earlyoom kill
-    # ONE process at a time, so they never relieve the pressure; the box thrashes, sshd is
-    # starved, and the watchdog fires (or not) at ~200-400s. oomd under victim_only shares the
-    # fate (it cannot see the user.slice attacker and rampages through system.slice OS services).
-    # Only oomd/both resolves it, via its atomic cgroup.kill.
-    #
-    # These cells are SKIPPED — no rows are written. The host-DoS behaviour is a QUALITATIVE
-    # finding, documented with its real evidence (breadcrumb, watchdog log, oomd journal,
-    # oomctl dumps) in results/control/host-dos-finding.md, for the 2 cells actually observed.
-    # We do NOT synthesize rows for cells we did not run: that would be extrapolated data
-    # counted as measured. (Review blocker on 2cc7dab.)
-    if [[ "${a}" == "many" && "${s}" == "on" ]] && ! { [[ "${m}" == "oomd" && "${t}" == "both" ]]; }; then
-        echo "[run_grid.sh] skip (excluded, unmeasurable many-hog swap=on for per-process killers; qualitative finding in results/control/host-dos-finding.md): ${key}"
-        return
-    fi
-    local have; have="$(rows_done "${key}")"
-    local need=$(( REPEATS - have ))
-    if (( need <= 0 )); then echo "[run_grid.sh] skip (done ${have}/${REPEATS}): ${key}"; return; fi
-    echo "[run_grid.sh] cell ${key} — have ${have}, running ${need} more"
-    [[ "${DRY_RUN}" == "1" ]] && return
-    local topo_arg=()
-    [[ "${t}" != "na" ]] && topo_arg=(--topology "${t}")
-    # Persistent breadcrumb (disk-backed, survives a VM reset — unlike the tmpfs
-    # log): if a cell hangs the VM, the last START with no DONE names the culprit.
-    echo "$(date +%s) START ${key}" >> /opt/starving-grid-breadcrumb.log 2>/dev/null || true
-    "${SCRIPT_DIR}/run.sh" --manager "${m}" --protection "${p}" --attack "${a}" \
-        --swap "${s}" "${topo_arg[@]}" --repeats "${need}" --timeout "${TIMEOUT}" --out "${OUT}"
-    echo "$(date +%s) DONE  ${key}" >> /opt/starving-grid-breadcrumb.log 2>/dev/null || true
 }
 
 # --- Decisive cells first: the clearest manager contrast (single hog, swap off),
