@@ -58,15 +58,15 @@ attacker's cgroup. `killer=oomd` is correct here.
    as well, so `parse_kills` attributes kernel-backstop kills to `kernel`. The relabel has
    been carried out — `results/grid_v3.csv` records **no** `killer=oomd` for the swap=off oomd
    cells: every attributed kill there is `kernel` (73) or the livelock watchdog (10), never
-   `oomd` (the remaining swap=off oomd LLM deaths are the unattributable many/off reclaim
-   deaths — see the attribution-gap note below). This is no longer "deferred".
+   `oomd` (the remaining swap=off oomd LLM deaths are `killer=unknown` — an unattributed
+   journal gap, see the attribution-gap note below). This is no longer "deferred".
 
 ## Attribution gap: `killer=unknown` LLM deaths (24 / 309 valid rows)
 
 In 24 of the 309 valid `grid_v3.csv` rows the LLM process died (`killed=llm`) but no kill
-record in the manager journal matched it, so `run.sh` honestly records `killer=unknown`
-rather than guessing the armed manager (run.sh:453-455). **Every one of the 24 is a
-`many`-hog × `swap=off` cell** — the heaviest-thrash cells, where the LLM dies 5/5:
+record in the captured journal matched it, so `run.sh` honestly records `killer=unknown`
+rather than guessing the armed manager. **Every one of the 24 is a `many`-hog × `swap=off`
+cell** — the heaviest-thrash cells, where the LLM dies 5/5:
 
 | cell | count |
 | --- | --- |
@@ -77,18 +77,29 @@ rather than guessing the armed manager (run.sh:453-455). **Every one of the 24 i
 | `oomd,avoid,many,off,victim_only` | 4 |
 | `earlyoom,avoid,many,off` | 1 |
 
-**Interpretation (honest, not a guess).** These are not a logging miss of a *targeted* OOM
-kill: for `kernel,none,many,off` all 5 LLM deaths are unknown, so if the kernel killer were
-cleanly *selecting* the LLM we would see a `dmesg` "Killed process … (llama)" line and
-`killer=kernel`. The systematic absence of a matching kill event is consistent with the LLM
-dying **from the reclaim storm itself** — its clean, file-backed weight pages are evicted and
-then cannot be re-faulted under the pressure the many-hog creates (the mechanism CLAUDE.md
-describes: "forces re-faults") — i.e. the mmapped LLM is **collateral of the memory famine,
-not a chosen victim**, so there is no single killer to attribute.
+**The killing signal is UNATTRIBUTED; the likely cause is a journal gap (NOT verified).**
+These rows are counted correctly as LLM deaths and change no verdict — only the *killer label*
+is missing. The same cell shows the gap is a grid_v3 artefact, not a property of the attack:
+`kernel,none,many,off` was `killer=kernel` **3/3 in grid_v2** but `killer=unknown` **5/5 in
+grid_v3**. The one relevant change between those runs is **`OOMPolicy=continue`**: the hog now
+keeps respawning, so the kernel prints a full multi-line OOM report for *every* child it kills
+and journald is very plausibly flooded/rate-limited. `run.sh` parses the journal the moment the
+LLM pid vanishes, so the LLM's own "Killed process" line is most likely **delayed or dropped**
+under that printk flood. This is the likely cause; it has **not been verified** (the per-run
+journals were not persisted, and we do not re-run the grid).
 
-**Effect on the verdicts: none.** These rows are counted correctly as LLM deaths for the
-kill-rate (they are why those `many/off` cells read 1.00), so H1/H2/H4 are unaffected; only
-the *killer label* is `unknown`. Pinning the exact death signal (SIGBUS on re-fault vs.
-collateral OOM-reap) would need the per-run journal persisted with the LLM's exit signal — a
-targeted follow-up on these cells, not a re-run of the grid, and it changes no hypothesis
-verdict.
+An earlier draft of this note said the LLM "died from the reclaim storm" because its clean
+pages "cannot be re-faulted". That mechanism is **withdrawn as unsupported**: a clean
+file-backed page fault blocks or retries — it does not kill the process — and a fault that does
+hit an OOM condition enters the OOM killer, which logs a line. `llm/run_llm.sh` has no path
+that kills `llama-server` in mmap mode. So the missing attribution is a **logging** gap, not a
+distinct death mechanism.
+
+**Hardened for future runs (no re-run, no committed row changed).** `harness/run.sh` now
+(a) also reads the kernel ring buffer directly with `dmesg` — independent of journald, so a
+kill survives a journald drop — and retries the journal+dmesg read for ~5 s until a matching
+record appears; (b) on an LLM death logs the unit's own `ExecMainCode/ExecMainStatus/Result`
+to the console, to tell a real OOM `SIGKILL` (code 2 / status 9) from a crash; and (c) warns
+when journald reports missed or suppressed messages during the run. `parse_kills.py` gained a
+`--dmesg` text adapter (with a test). These only improve attribution on the next run; the
+committed grid_v3 rows are unchanged.

@@ -211,5 +211,41 @@ class TestClassificationAndMixed(unittest.TestCase):
         self.assertTrue(recs[0]["timestamp"].endswith("+00:00"))
 
 
+class TestDmesgFallback(unittest.TestCase):
+    """read_dmesg_stream lets parse_kills read the kernel ring buffer directly (dmesg),
+    so an LLM OOM-kill is still attributed when journald dropped the line under a printk
+    flood (the OOMPolicy=continue case that gave killer=unknown in grid_v3)."""
+
+    def test_dmesg_format_kernel_llm_kill(self):
+        # Real dmesg lines: plain text, leading "[   NNN.NNN]" monotonic timestamp, no
+        # journal JSON. The kill still attributes to the kernel with the LLM victim class.
+        dmesg_lines = [
+            "[  305.123456] oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),"
+            "global_oom,task_memcg=/system.slice/starving-llm.service,"
+            "task=llama-server,pid=2000,uid=998",
+            "[  305.123500] Out of memory: Killed process 2000 (llama-server) "
+            "total-vm:2400000kB, anon-rss:50000kB, file-rss:700000kB, shmem-rss:0kB, "
+            "UID:998 pgtables:5000kB oom_score_adj:0",
+        ]
+        recs = parse_kills.parse_entries(
+            parse_kills.read_dmesg_stream(iter(dmesg_lines)), attacker_uid=1001)
+        self.assertEqual(len(recs), 1)
+        r = recs[0]
+        self.assertEqual(r["killer"], "kernel")
+        self.assertEqual(r["victim_pid"], 2000)
+        self.assertEqual(r["victim_comm"], "llama-server")
+        self.assertEqual(r["victim_class"], "llm")
+        self.assertEqual(r["victim_unit_or_cgroup"], "/system.slice/starving-llm.service")
+
+    def test_dedup_drops_kill_seen_in_both_journal_and_dmesg(self):
+        # The same kernel kill captured by BOTH journald and dmesg must collapse to one.
+        journal = parse_kills.parse_entries(
+            [entry(K_CONSTRAINT_HOG), entry(K_KILL_HOG)], attacker_uid=1001)
+        dmesg = parse_kills.parse_entries(
+            parse_kills.read_dmesg_stream(iter([K_CONSTRAINT_HOG, K_KILL_HOG])),
+            attacker_uid=1001)
+        self.assertEqual(len(parse_kills.dedup_records(journal + dmesg)), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

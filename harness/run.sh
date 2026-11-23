@@ -190,6 +190,9 @@ llm_cgroup_pgscan() {  # bare 'pgscan' total from the LLM cgroup memory.stat
 
 start_manager() {  # starts exactly one manager; sets MANAGER_INVALID=1 on failure
     SINCE="$(date +%s)"
+    # Monotonic seconds-since-boot at run start, to bound the dmesg ring-buffer read in
+    # the attribution step (dmesg timestamps are "[seconds.us]" since boot, same clock).
+    SINCE_MONO="$(awk '{print int($1); exit}' /proc/uptime 2>/dev/null || echo 0)"
     MANAGER_INVALID=0
     case "${MANAGER}" in
         kernel) : ;;  # kernel killer is always on; no userspace daemon
@@ -414,32 +417,45 @@ run_repeat() {
     # median tokens/sec during the attack
     tps="$(printf '%s\n' "${tps_samples[@]}" | sort -n | awk '{a[NR]=$1} END{if(NR==0){print 0}else if(NR%2){print a[(NR+1)/2]}else{printf "%.2f",(a[NR/2]+a[NR/2+1])/2}}')"
 
-    # (g) attribute the kill from the manager's journal (timestamps from json)
-    local jfile; jfile="$(mktemp)"
-    case "${MANAGER}" in
-        kernel)   journalctl -k -o json --since "@${SINCE}" > "${jfile}" 2>/dev/null ;;
-        # earlyoom, like oomd, is NOT the only possible killer in its arm: when
-        # earlyoom's --avoid steers it off the LLM (or it simply can't keep up), the
-        # always-on kernel backstop makes the kill instead. Capture BOTH the kernel
-        # journal and earlyoom's own log so parse_kills attributes such kills to
-        # `kernel`, not `unknown`. (Previously only SYSLOG_IDENTIFIER=earlyoom was
-        # read, so every kernel-backstop kill in an earlyoom cell showed killer=unknown
-        # — mislabelling the real "earlyoom avoided, kernel killed anyway" finding.)
-        earlyoom) { journalctl -k -o json --since "@${SINCE}";
-                    journalctl -o json --since "@${SINCE}" SYSLOG_IDENTIFIER=earlyoom; } > "${jfile}" 2>/dev/null ;;
-        # oomd is degraded without swap ("No swap; memory pressure usage will be
-        # degraded") and frequently never fires — the always-on kernel backstop
-        # makes the kill instead. Capture BOTH journals so parse_kills attributes
-        # such kills to `kernel`, not the fallback `oomd`. Verified 2026-11-21:
-        # swap=off oomd cells are kernel-backstop kills; swap=on are genuine oomd.
-        oomd)     { journalctl -k -o json --since "@${SINCE}";
-                    journalctl -u systemd-oomd -o json --since "@${SINCE}"; } > "${jfile}" 2>/dev/null ;;
-    esac
-    local records; records="$(python3 "${SCRIPT_DIR}/parse_kills.py" --input "${jfile}" --attacker-uid "${AUID}" 2>/dev/null)"
-    rm -f "${jfile}"
+    # (g) attribute the kill. journald can DROP the kernel "Killed process" line under the
+    # OOMPolicy=continue printk flood (the hog respawns and the kernel prints a full OOM
+    # report per child kill) — that is how grid_v3 produced killed=llm / killer=unknown
+    # rows: the LLM's own kill line was never in the json. Two hardenings, both for FUTURE
+    # runs (they change no committed row): (1) also read the kernel ring buffer DIRECTLY
+    # with dmesg, independent of journald, as a fallback; (2) retry the journal+dmesg read
+    # for up to ~5 s until a record matching the victim class appears (the line may be late).
+    local jfile dfile; jfile="$(mktemp)"; dfile="$(mktemp)"
+
+    # Console-only warning if journald dropped/rate-limited messages this run, so a later
+    # killer=unknown is understood as a logging gap rather than a missing kill.
+    if journalctl --since "@${SINCE}" -o cat 2>/dev/null \
+         | grep -qiE 'Missed [0-9]+ kernel messages|Suppressed [0-9]+ messages'; then
+        echo "[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback."
+    fi
+
+    local records=""
     if [[ "${killed}" != "no_kill" && "${killed}" != "watchdog" ]]; then
-        # killer = the manager whose journal recorded the matching victim class
-        killer="$(printf '%s' "${records}" | python3 -c '
+        local _deadline=$(( $(date +%s) + 5 ))
+        while :; do
+            # Per-manager journal. earlyoom/oomd are NOT the only possible killer in their
+            # arm: when the daemon steers off the LLM (or oomd, without swap, never fires)
+            # the always-on kernel backstop makes the kill, so capture the kernel journal
+            # too — otherwise those kills read as `unknown`.
+            case "${MANAGER}" in
+                kernel)   journalctl -k -o json --since "@${SINCE}" > "${jfile}" 2>/dev/null ;;
+                earlyoom) { journalctl -k -o json --since "@${SINCE}";
+                            journalctl -o json --since "@${SINCE}" SYSLOG_IDENTIFIER=earlyoom; } > "${jfile}" 2>/dev/null ;;
+                oomd)     { journalctl -k -o json --since "@${SINCE}";
+                            journalctl -u systemd-oomd -o json --since "@${SINCE}"; } > "${jfile}" 2>/dev/null ;;
+            esac
+            # Kernel ring buffer straight from /dev/kmsg, bounded to this run: dmesg prints
+            # "[seconds.us]" since boot, the same clock as SINCE_MONO. Portable monotonic
+            # filter (works under mawk and gawk).
+            dmesg 2>/dev/null | awk -v s="${SINCE_MONO}" \
+                'match($0,/\[[ ]*[0-9]+\./){n=substr($0,RSTART,RLENGTH);gsub(/[^0-9]/,"",n);if(n+0>=s)print}' > "${dfile}"
+            records="$(python3 "${SCRIPT_DIR}/parse_kills.py" --input "${jfile}" --dmesg "${dfile}" --attacker-uid "${AUID}" 2>/dev/null)"
+            # killer = the manager whose record matches the victim class (empty if none yet)
+            killer="$(printf '%s' "${records}" | python3 -c '
 import sys, json
 want = sys.argv[1]
 try: recs = json.load(sys.stdin)
@@ -450,10 +466,22 @@ for r in recs:
     if r.get("victim_class") in match:
         print(r.get("killer","")); break
 ' "${killed}" 2>/dev/null)"
-        # No journal record matched the victim: do NOT guess the armed manager
-        # (that is the mislabel just fixed for the oomd arm). Record it honestly.
+            [[ -n "${killer}" ]] && break
+            (( $(date +%s) >= _deadline )) && break
+            sleep 0.5
+        done
+        # Still no matching record after retries + the dmesg fallback: record honestly as
+        # `unknown` — do NOT guess the armed manager.
         [[ -z "${killer}" ]] && killer="unknown"
+
+        # When the LLM died, log its unit's own exit info (console only — CSV schema
+        # unchanged) so a future killer=unknown can be diagnosed: a real OOM SIGKILL shows
+        # ExecMainCode=2 (killed) / ExecMainStatus=9 (SIGKILL), a crash shows otherwise.
+        if [[ "${killed}" == "llm" || "${killed}" == "both" ]]; then
+            echo "[run.sh] LLM unit exit: $(systemctl show -p ExecMainCode,ExecMainStatus,Result "${LLM_UNIT}" 2>/dev/null | tr '\n' ' ')"
+        fi
     fi
+    rm -f "${jfile}" "${dfile}"
 
     # oomctl dump for the record (oomd cells)
     if [[ "${MANAGER}" == "oomd" ]]; then

@@ -253,6 +253,30 @@ def read_json_stream(fh) -> list[dict]:
     return entries
 
 
+def read_dmesg_stream(fh) -> list[dict]:
+    """Wrap plain-text kernel-log lines (``dmesg`` output) as pseudo journal entries so
+    parse_entries can read them. dmesg reads the kernel ring buffer directly (/dev/kmsg),
+    so a "Killed process" line survives here even when journald DROPPED it under a printk
+    flood — the OOMPolicy=continue case that produced killer=unknown rows in grid_v3. The
+    kernel regexes match on message text with re.search, so the leading ``[   123.456]``
+    monotonic timestamp on each dmesg line is harmless."""
+    return [{"MESSAGE": line.rstrip("\n")} for line in fh if line.strip()]
+
+
+def dedup_records(records: list[dict]) -> list[dict]:
+    """Drop duplicate kills — the SAME kill can appear in both the journal and the dmesg
+    fallback. Key on the identifying fields; keep the first occurrence."""
+    seen = set()
+    out = []
+    for r in records:
+        key = (r.get("killer"), r.get("victim_pid"), r.get("victim_comm"), r.get("victim_class"))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(r)
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--source", choices=("kernel", "earlyoom", "oomd", "all"),
@@ -264,16 +288,20 @@ def main(argv=None) -> int:
     ap.add_argument("--input", default=None,
                     help="read journalctl -o json from this file (or - for stdin) "
                          "instead of running journalctl; implies one --source")
+    ap.add_argument("--dmesg", default=None,
+                    help="also read plain-text kernel-log lines (dmesg output) from this "
+                         "file as a journald-drop fallback; merged with --input / the journal")
     args = ap.parse_args(argv)
 
+    records: list[dict] = []
     if args.input:
         fh = sys.stdin if args.input == "-" else open(args.input, encoding="utf-8")
         try:
-            entries = read_json_stream(fh)
+            records += parse_entries(read_json_stream(fh), attacker_uid=args.attacker_uid)
         finally:
             if fh is not sys.stdin:
                 fh.close()
-    else:
+    elif not args.dmesg:
         sources = ("kernel", "earlyoom", "oomd") if args.source == "all" else (args.source,)
         entries = []
         for s in sources:
@@ -281,8 +309,16 @@ def main(argv=None) -> int:
                 entries += load_journal(s, args.since_epoch)
             except (subprocess.CalledProcessError, FileNotFoundError) as e:
                 print(f"parse_kills: {s}: {e}", file=sys.stderr)
+        records += parse_entries(entries, attacker_uid=args.attacker_uid)
 
-    records = parse_entries(entries, attacker_uid=args.attacker_uid)
+    # dmesg fallback — the kernel ring buffer straight from /dev/kmsg, independent of
+    # journald. Parsed SEPARATELY so its constraint/kill pairing does not cross the
+    # journal boundary, then merged and de-duplicated (the same kill can be in both).
+    if args.dmesg:
+        with open(args.dmesg, encoding="utf-8") as dfh:
+            records += parse_entries(read_dmesg_stream(dfh), attacker_uid=args.attacker_uid)
+
+    records = dedup_records(records)
     json.dump(records, sys.stdout, indent=2)
     sys.stdout.write("\n")
     return 0
