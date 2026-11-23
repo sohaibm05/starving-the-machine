@@ -842,10 +842,11 @@ def evaluate_hypotheses(cells: list[dict], gate1: dict | None = None) -> dict[st
                         f"{WATCHDOG_CAP_S['off']}s cap"
                         + (f", {osa_wd_responsive} of them even before run.sh's own {RUN_TIMEOUT_S['off']}s "
                            f"timeout (so its loop was still running — no livelock yet)" if osa_wd_responsive else "")
-                        + ". A sub-cap watchdog row cannot be a legitimate age>cap kill: those runs were cut "
-                        "short by a STALE watchdog clock, not contained (for grid_v3 the VM watchdog log "
-                        "confirms this for every such row whose log survived — "
-                        "results/control/evidence-grid_v3/xref-output.md). "
+                        + ". That short time is a harness artifact, not an early kill: with the watchdog's "
+                        "per-scope clock (grid_v4) every attacker scope in these cells still had to be "
+                        "killed by the watchdog at age >= the cap, so run.sh's attacker-liveness probe ended "
+                        "its watch early (fixed in harness/run.sh; results/control/killer-attribution.md, "
+                        "results/control/evidence-grid_v4/). The attack outlived the cap uncontained. "
                         if osa_wd_below else
                         (f"All {osa_wd_total} killed=watchdog rows ran to at least the {WATCHDOG_CAP_S['off']}s "
                          f"cap, so they are genuine watchdog halts of an attack no manager contained. "
@@ -961,11 +962,13 @@ def render_caveats(cells: list[dict], superseded: list[tuple]) -> list[str]:
         out += [f"  - `{'/'.join(k)}` ← `{f}` ({old} → {new} valid rows)" for k, f, old, new in superseded]
     else:
         out.append("- No superseded cells: every cell comes from the input CSV(s).")
-    out.append(f"- `killer=unknown` on {n_unknown} kill row(s): the victim died but no matching kill record "
-               f"was found in the captured journal (see results/control/killer-attribution.md).")
-    out.append(f"- {n_wd_below} of {n_wd} `killed=watchdog` rows ended below the watchdog cap "
-               f"({WATCHDOG_CAP_S['off']}s swap=off / {WATCHDOG_CAP_S['on']}s swap=on) — suspected stale "
-               f"watchdog clock, unverified; fixed in harness/watchdog.sh for later runs.")
+    out.append(f"- `killer=unknown` on {n_unknown} kill row(s): the victim died but its kill line was not found "
+               f"in the journal or dmesg — the kernel's printk ring buffer is overrun by the per-kill task "
+               f"dumps (see results/control/killer-attribution.md).")
+    out.append(f"- {n_wd_below} of {n_wd} `killed=watchdog` rows record a time_to_kill_s below the watchdog cap "
+               f"({WATCHDOG_CAP_S['off']}s swap=off / {WATCHDOG_CAP_S['on']}s swap=on) — a harness artifact: "
+               f"run.sh's attacker-liveness probe ended its watch early while the attack was still running "
+               f"(results/control/killer-attribution.md); the probe is fixed in harness/run.sh for later runs.")
     out.append("- The grid's `tokens_per_sec` is a median over an attack window that ends at the kill, so it "
                "dilutes the reclaim slowdown; H5's primary evidence is the Gate 1 premise runs.")
     if thin:

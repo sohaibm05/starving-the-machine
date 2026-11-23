@@ -1,0 +1,27 @@
+1795449930 MARK overnight Phase 2 batch launch (rerun_cells + steer_sweep)
+1795449931 START kernel,oom_score_adj,many,off,na
+1795451226 DONE  kernel,oom_score_adj,many,off,na
+1795451226 START earlyoom,oom_score_adj,many,off,na
+1795452395 DONE  earlyoom,oom_score_adj,many,off,na
+1795452395 START oomd,oom_score_adj,many,off,victim_only
+1795453485 DONE  oomd,oom_score_adj,many,off,victim_only
+1795453485 START oomd,oom_score_adj,many,off,both
+1795454692 DONE  oomd,oom_score_adj,many,off,both
+1795454692 START kernel,none,many,off,na
+1795455795 DONE  kernel,none,many,off,na
+1795455795 START oomd,none,many,off,victim_only
+1795456937 DONE  oomd,none,many,off,victim_only
+1795456937 START oomd,none,many,off,both
+1795458036 DONE  oomd,none,many,off,both
+1795458036 START kernel,memory_min,single,off,na
+1795458134 DONE  kernel,memory_min,single,off,na
+1795458134 START steer,kernel,none,many,off,na,child_mb=64
+1795458822 DONE  steer,kernel,none,many,off,na,child_mb=64
+1795458822 START steer,kernel,none,many,off,na,child_mb=256
+1795459487 DONE  steer,kernel,none,many,off,na,child_mb=256
+1795459487 START steer,kernel,none,many,off,na,child_mb=512
+1795460156 DONE  steer,kernel,none,many,off,na,child_mb=512
+1795460156 START steer,kernel,none,many,off,na,child_mb=1024
+1795460847 DONE  steer,kernel,none,many,off,na,child_mb=1024
+1795460847 START steer,kernel,none,many,off,na,child_mb=1536
+1795461622 DONE  steer,kernel,none,many,off,na,child_mb=1536

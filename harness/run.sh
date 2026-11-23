@@ -429,9 +429,21 @@ run_repeat() {
         # attacker: enable-linger keeps a `systemd --user` + (sd-pam) owned by the
         # attacker alive, so a uid match would read as "alive" forever and every
         # self-killing hog would be misrecorded as no_kill. The scope cgroup holds
-        # only the hog(s); read its contents (cgroupfs pseudo-files stat as size 0,
-        # so `-s` is unreliable — use the text).
-        [[ -n "$(cat "${atk_cg}/cgroup.procs" 2>/dev/null)" ]] && atk_alive=1
+        # only the hog(s). Read the kernel-maintained cgroup.events "populated" flag with a
+        # bash BUILTIN (no fork): the old `$(cat cgroup.procs)` forks, and under extreme memory
+        # pressure a failed/killed fork returns empty and read as "attacker gone" — ending the
+        # watch early with a false killed=attacker, or a too-short ttk once the later watchdog
+        # kill relabelled it (grid_v3/v4 sub-cap watchdog rows; see killer-attribution.md).
+        # Gone = the scope directory has vanished or populated=0; an unreadable file is ALIVE.
+        atk_alive=1
+        if [[ ! -d "${atk_cg}" ]]; then
+            atk_alive=0
+        else
+            local _k _v
+            while read -r _k _v; do
+                [[ "${_k}" == "populated" && "${_v}" == "0" ]] && atk_alive=0
+            done 2>/dev/null < "${atk_cg}/cgroup.events"
+        fi
         if (( llm_alive == 0 || mon_alive == 0 )); then
             if (( llm_alive == 0 && mon_alive == 0 )); then killed="both";
             elif (( llm_alive == 0 )); then killed="llm"; else killed="monitor"; fi
