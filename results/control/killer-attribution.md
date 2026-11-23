@@ -39,21 +39,58 @@ attacker's cgroup. `killer=oomd` is correct here.
 1. **`killer=oomd` is correct in swap=on cells, mis-attributed in swap=off cells.**
    The swap=off oomd rows are effectively measuring the **kernel backstop**
    (steered off the LLM by `OOMScoreAdjust=-500`), not oomd.
-2. **`oom_score_adj` is NOT a defence against the many-hog attack under ANY manager.**
+2. **`oom_score_adj` does not CONTAIN the many-hog × swap=off attack under any manager
+   within the run window.**
    For a *single* hog it steers the score-based killer off the LLM (the hog dies, the
    LLM lives). But against the many-hog × swap=off attack it does **not** resolve
-   anything: the LLM survives, yet no manager contains the attack — the per-process
-   killer keeps reaping respawning 64 MB children while new ones outpace it, the host
-   livelocks, and the system.slice watchdog has to halt the cell. In `grid_v3` every
-   such cell ends that way: **kernel 5/5 watchdog, oomd 10/10 watchdog (both topologies),
-   earlyoom 3 watchdog + 2 uncontained no_kill** — zero clean kills. So `oom_score_adj`
-   *converts the many-hog attack into a host DoS* rather than defending against it.
-   Under oomd this is doubly true: oomd ignores `oom_score_adj` by design (it selects on
+   anything: the LLM survives, yet no manager contains the attack — every such cell ends
+   in a `killed=watchdog` halt or an uncontained `no_kill`, zero clean kills (kernel 5/5
+   watchdog, oomd 5/5 watchdog per topology, earlyoom 3 watchdog + 2 no_kill). Under oomd
+   this is expected regardless: oomd ignores `oom_score_adj` by design (it selects on
    PSI/pgscan; CLAUDE.md), so even the single-hog "steering" seen in the oomd arm is the
-   kernel backstop winning the race, not oomd honouring the setting. **(The final analysis
-   labels H4 SUPPORTED — no universal protection. Earlier drafts here said "H4 falsified"
-   and later "`oom_score_adj` defends under kernel/earlyoom"; both are superseded by
-   `../grid_v3-analysis.md`, which records the host-DoS result above.)**
+   kernel backstop winning the race, not oomd honouring the setting.
+
+   **Softened (do NOT overclaim a host DoS).** Earlier drafts said this "converts the
+   attack into a host DoS" because "the host livelocks and the watchdog has to halt it".
+   The data does **not** establish a true livelock. A genuine watchdog kill needs the
+   scope to reach `age > cap` (180 s swap=off), yet **11 of the 18** `oom_score_adj`
+   many/off `killed=watchdog` rows ended with `time_to_kill_s` *below* that cap (9 of them
+   clearly so — e.g. 65 s, 76 s, 109 s, 117 s, some while `run.sh`'s own ~1 Hz loop was
+   still responsive, i.e. it had not even reached its 120 s timeout, so there was no
+   livelock to break; the other two are oomd rows at 169 s/171 s, within ~10 s of the cap).
+   The
+   supported claim is only **"no manager contained the many-hog swap=off attack under
+   `oom_score_adj` within the run window"**. The two earlyoom `no_kill` rows simply reached
+   the 120 s timeout uncontained — **"not contained in 120 s"**, not a host DoS.
+
+   **Suspected cause (UNVERIFIED): a stale watchdog age clock.** `watchdog.sh` set
+   `first_seen` once per non-empty scope and reset it only when a 3 s poll caught the scope
+   *empty* or after a kill. Every repeat recreates `starving-attacker.scope` with the same
+   name, so if two repeats recycle the scope faster than the 3 s poll, `first_seen` carries
+   over from the previous repeat and `age` is already past the cap on the new one — firing
+   the watchdog almost immediately. This is read from the code only; **it is not confirmed**.
+
+   **To confirm/refute on the VM** (the log is not available off-box): run
+   `sudo cat /run/starving-watchdog.log`. Each kill line records `age=…s cap=…s`.
+   *Confirms* the stale clock if kill lines show `age` just over the cap (≈180–190 s) while
+   their wall-clock time falls inside a repeat that had been running far less than that
+   (cross-reference the `--- cell … repeat N ---` START times in `grid_v3.log`), or if
+   consecutive kills are spaced much less than the cap apart. *Refutes* it if each sub-cap
+   row's `age` actually matches its `time_to_kill_s` (then the kills are legitimate and the
+   anomaly is elsewhere).
+
+   **Fixed for future runs:** `watchdog.sh` now resets `first_seen` whenever the scope's
+   cgroup-directory **inode** changes (a new repeat's scope), not only when a poll sees it
+   empty. No committed row is changed. **(The final analysis labels H4 SUPPORTED — no
+   universal protection; H4 does not depend on this watchdog question, since `memory_min`
+   and `mlock` each fail on clean LLM kills 5/5. Earlier drafts said "H4 falsified" and
+   later "`oom_score_adj` defends under kernel/earlyoom"; both are superseded by
+   `../grid_v3-analysis.md`.)**
+
+   **Limitation (opposite anomaly):** `oomd/memory_min/single/on/both` repeat 5 is
+   `killed=watchdog` with `time_to_kill_s=6382` — a ~1.8 h wedge the watchdog did **not**
+   break (its cap and/or `cgroup.kill` did not relieve this swap=on single-hog cell for over
+   an hour). The row is retained as a real outcome; the cause is uninvestigated.
 3. **Fix applied and RELABELLED** (`run.sh`): the oomd arm now captures the kernel journal
    as well, so `parse_kills` attributes kernel-backstop kills to `kernel`. The relabel has
    been carried out — `results/grid_v3.csv` records **no** `killer=oomd` for the swap=off oomd

@@ -105,6 +105,16 @@ def aggregate_cells(rows: list[dict]) -> list[dict]:
         watchdog_kills = sum(1 for o in outcomes if o == "watchdog")
         host_dos_kills = sum(1 for o in outcomes if o == "host_dos")
         no_kills = sum(1 for o in outcomes if o == "no_kill")
+        # killed=watchdog rows whose time_to_kill_s is BELOW the cap that lets the watchdog
+        # legitimately fire (180s swap=off, 270s swap=on). A sub-cap watchdog row means this
+        # repeat's scope could not have reached age>cap, so the kill likely fired on a stale
+        # age clock rather than breaking a real livelock (suspected; unverified — see
+        # results/control/killer-attribution.md). Data-driven so it is reproducible. (Item 1.)
+        _wd_cap = 270 if swp == "on" else 180
+        watchdog_below_cap = sum(
+            1 for r, o in zip(grp, outcomes)
+            if o == "watchdog"
+            and 0 < to_float(get_col(r, "time_to_kill_s", "time_to_kill", "ttk_s")) < _wd_cap)
         # Exclusive per-row category counts (each row in exactly one), so the per-cell
         # table columns sum to N — including the Monitor, Watchdog and Host-DoS outcomes
         # that the kill-rate column alone hides (review #7).
@@ -135,7 +145,7 @@ def aggregate_cells(rows: list[dict]) -> list[dict]:
             "n_runs": n, "llm_kills": llm_kills, "attacker_kills": hog_kills,
             "monitor_kills": mon_kills, "other_kills": other_kills, "no_kills": no_kills,
             "watchdog_kills": watchdog_kills, "livelock_kills": live_kills,
-            "host_dos_kills": host_dos_kills,
+            "host_dos_kills": host_dos_kills, "watchdog_below_cap": watchdog_below_cap,
             "c_llm": c_llm, "c_both": c_both, "c_monitor": c_monitor,
             "llm_kill_rate": round(llm_kills / n, 3) if n else 0.0,
             "ci95_low": ci_low, "ci95_high": ci_high,
@@ -445,6 +455,13 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     osa_kill_str = (f"{_osa_kill_cell['llm_kills']}/{_osa_kill_cell['n_runs']}"
                     if _osa_kill_cell else "1/5")
     osa_none_str = f"{osa_none_kills}/{osa_none_n}" if _osa_none_cell else "0/5"
+    # Watchdog-row anomaly (Item 1): among the oom_score_adj many/off cells, how many
+    # killed=watchdog rows ended BELOW the 180s cap — i.e. the scope could not have been
+    # old enough for a legitimate kill, so the watchdog likely fired on a stale clock.
+    _osa_wd_cells = [c for c in cells if c["protection"] == "oom_score_adj"
+                     and c["attack"] == "many" and c["swap"] == "off"]
+    osa_wd_total = sum(c["watchdog_kills"] for c in _osa_wd_cells)
+    osa_wd_below = sum(c["watchdog_below_cap"] for c in _osa_wd_cells)
     _disq_str = "; ".join(f"{p}: {', '.join(d) if d else '(disqualified by a non-kill criterion)'}"
                           for p, d in sorted(prot_disqual.items()))
 
@@ -541,18 +558,21 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
                 )
                 + f" Why each candidate is not universal (measured): {_disq_str}. "
                 + (
-                    f"oom_score_adj in particular does NOT defend the many-hog x swap=off attack under ANY "
-                    f"manager: it keeps the LLM alive, but no manager RESOLVES the attack — the per-process "
-                    f"killer keeps reaping respawning hog children until the host livelocks and the watchdog "
-                    f"must halt it (kernel 5/5 watchdog; oomd 10/10 watchdog across both topologies; earlyoom "
-                    f"3 watchdog + 2 uncontained no_kill). So oom_score_adj turns that attack into a host DoS "
-                    f"rather than defending. Secondary evidence: under oomd/many/swap=on/both it also produced "
-                    f"a direct LLM kill ({osa_kill_str} — the unprotected cell killed the LLM {osa_none_str}, "
-                    f"so that single swap=on kill is weak on its own, but the many/off host-DoS result does not "
-                    f"rest on it). What is solid is the SOURCE-CODE fact: oomd selects on PSI/pgscan and ignores "
-                    f"oom_score_adj, so oom_score_adj cannot be a GUARANTEED defence under oomd. Its kernel/"
-                    f"earlyoom many x swap=on cells are UNMEASURED (excluded host-DoS), so its score-manager "
-                    f"universality is untested too. "
+                    f"oom_score_adj in particular does NOT contain the many-hog x swap=off attack under ANY "
+                    f"manager WITHIN THE RUN WINDOW: the LLM survives, but no manager resolves the attack — "
+                    f"every such cell ends in a watchdog halt or an uncontained no_kill (see the per-cell "
+                    f"reasons above). It is NOT established that this is a true host livelock: {osa_wd_below} of "
+                    f"those {osa_wd_total} killed=watchdog rows ended with time_to_kill_s below the 180s cap — "
+                    f"some while run.sh's own loop was still responsive — which is more consistent with the "
+                    f"watchdog firing on a STALE age clock (carried over between repeats) than with a broken "
+                    f"livelock. That cause is SUSPECTED and UNVERIFIED (needs /run/starving-watchdog.log — see "
+                    f"killer-attribution.md); the earlier 'turns the attack into a host DoS' claim is withdrawn "
+                    f"pending it. Secondary evidence: under oomd/many/swap=on/both it also produced a direct LLM "
+                    f"kill ({osa_kill_str} — the unprotected cell killed the LLM {osa_none_str}, weak on its own). "
+                    f"What is solid is the SOURCE-CODE fact: oomd selects on PSI/pgscan and ignores oom_score_adj, "
+                    f"so oom_score_adj cannot be a GUARANTEED defence under oomd. Its kernel/earlyoom many x "
+                    f"swap=on cells are UNMEASURED (excluded host-DoS), so its score-manager universality is "
+                    f"untested too. "
                     if osa_in else ""
                 )
                 + (
