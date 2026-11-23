@@ -246,6 +246,20 @@ class TestDmesgFallback(unittest.TestCase):
             attacker_uid=1001)
         self.assertEqual(len(parse_kills.dedup_records(journal + dmesg)), 1)
 
+    def test_dedup_keeps_distinct_pidless_oomd_kills(self):
+        # oomd kills have victim_pid=None. Two DISTINCT oomd kills of the same victim class
+        # but different cgroups must NOT collapse; a true duplicate of the same cgroup must.
+        def oomd_kill(scope):
+            return parse_kills.parse_entries([entry(
+                f"Killed /user.slice/user-1001.slice/{scope} due to memory pressure for "
+                "/user.slice/user-1001.slice being 62.00% > 50.00% for > 20s with reclaim activity",
+                SYSLOG_IDENTIFIER="systemd-oomd")], attacker_uid=1001)
+        a, b = oomd_kill("a.scope"), oomd_kill("b.scope")
+        self.assertIsNone(a[0]["victim_pid"])
+        self.assertEqual(a[0]["victim_class"], b[0]["victim_class"])   # same class
+        self.assertEqual(len(parse_kills.dedup_records(a + b)), 2)     # distinct cgroups kept
+        self.assertEqual(len(parse_kills.dedup_records(a + a)), 1)     # true duplicate merged
+
 
 if __name__ == "__main__":
     unittest.main()

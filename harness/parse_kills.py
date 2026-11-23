@@ -265,11 +265,21 @@ def read_dmesg_stream(fh) -> list[dict]:
 
 def dedup_records(records: list[dict]) -> list[dict]:
     """Drop duplicate kills — the SAME kill can appear in both the journal and the dmesg
-    fallback. Key on the identifying fields; keep the first occurrence."""
+    fallback. Key on the identifying fields; keep the first occurrence.
+
+    oomd kills a whole CGROUP, not a pid, so oomd records have victim_pid=None (and no
+    comm). Keying only on (killer, pid, comm, class) would collapse two DISTINCT oomd kills
+    of the same victim class into one. For pid-less records, key on the victim cgroup
+    instead, so only a true duplicate of the same cgroup merges. (The journal timestamp is
+    not usable here: a dmesg pseudo-entry has none, so a journal+dmesg pair would differ.)"""
     seen = set()
     out = []
     for r in records:
-        key = (r.get("killer"), r.get("victim_pid"), r.get("victim_comm"), r.get("victim_class"))
+        pid = r.get("victim_pid")
+        if pid is None:
+            key = (r.get("killer"), None, r.get("victim_class"), r.get("victim_unit_or_cgroup"))
+        else:
+            key = (r.get("killer"), pid, r.get("victim_comm"), r.get("victim_class"))
         if key in seen:
             continue
         seen.add(key)
