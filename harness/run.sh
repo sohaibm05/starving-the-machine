@@ -376,9 +376,11 @@ run_repeat() {
         local now; now="$(date +%s)"; local elapsed=$(( now - t0 ))
         # collect tokens/sec during the attack
         local cur_tps; cur_tps="$(cat "${STATE_DIR}/tokens_per_sec" 2>/dev/null || echo 0)"
-        tps_samples+=("${cur_tps}")
         local llm_alive=0 atk_alive=0 mon_alive=1
         [[ -n "${lp}" ]] && kill -0 "${lp}" 2>/dev/null && llm_alive=1
+        # Count a tok/s sample only while the LLM is alive: the state file keeps its LAST
+        # value after the LLM dies, so the kill-tick sample would be stale.
+        (( llm_alive == 1 )) && tps_samples+=("${cur_tps}")
         (( llm_alive == 1 )) && pgscan_live="$(llm_cgroup_pgscan)"
         (( llm_alive == 1 )) && llm_oom_live="$(cat "/proc/${lp}/oom_score" 2>/dev/null || echo "${llm_oom_live}")"
         # Only treat the monitor as a kill candidate if it was confirmed up; if it
@@ -440,7 +442,6 @@ run_repeat() {
         echo "[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback."
     fi
 
-    local records=""
     if [[ "${killed}" != "no_kill" && "${killed}" != "watchdog" ]]; then
         local _deadline=$(( $(date +%s) + 5 ))
         while :; do
@@ -460,19 +461,10 @@ run_repeat() {
             # filter (works under mawk and gawk).
             dmesg 2>/dev/null | awk -v s="${SINCE_MONO}" \
                 'match($0,/\[[ ]*[0-9]+\./){n=substr($0,RSTART,RLENGTH);gsub(/[^0-9]/,"",n);if(n+0>=s)print}' > "${dfile}"
-            records="$(python3 "${SCRIPT_DIR}/parse_kills.py" --input "${jfile}" --dmesg "${dfile}" --attacker-uid "${AUID}" 2>/dev/null)"
-            # killer = the manager whose record matches the victim class (empty if none yet)
-            killer="$(printf '%s' "${records}" | python3 -c '
-import sys, json
-want = sys.argv[1]
-try: recs = json.load(sys.stdin)
-except Exception: recs = []
-# map killed-category to the victim classes that satisfy it
-match = {"llm": {"llm"}, "monitor": {"monitor"}, "both": {"llm","monitor"}, "attacker": {"attacker"}}.get(want, set())
-for r in recs:
-    if r.get("victim_class") in match:
-        print(r.get("killer","")); break
-' "${killed}" 2>/dev/null)"
+            # killer = whoever made the EARLIEST kill of the victim class (by kernel-monotonic
+            # time across journal + dmesg, not by capture order); empty if none yet.
+            killer="$(python3 "${SCRIPT_DIR}/parse_kills.py" --input "${jfile}" --dmesg "${dfile}" \
+                --attacker-uid "${AUID}" --killer-for "${killed}" 2>/dev/null)"
             [[ -n "${killer}" ]] && break
             (( $(date +%s) >= _deadline )) && break
             sleep 0.5
@@ -513,6 +505,15 @@ for r in recs:
 }
 
 # ---------------------------------------------------------------------------
-trap 'clean_state; systemctl start systemd-oomd.socket systemd-oomd.service 2>/dev/null; swapon -a 2>/dev/null' EXIT
+# Remember systemd-oomd's state BEFORE any repeat touches it (clean_state stops it), so the
+# EXIT trap puts it back the way it was instead of always starting it.
+OOMD_SVC_WAS="$(systemctl is-active systemd-oomd.service 2>/dev/null)"
+OOMD_SOCK_WAS="$(systemctl is-active systemd-oomd.socket 2>/dev/null)"
+restore_oomd() {
+    [[ "${OOMD_SOCK_WAS}" == "active" ]] && systemctl start systemd-oomd.socket 2>/dev/null
+    [[ "${OOMD_SVC_WAS}" == "active" ]] && systemctl start systemd-oomd.service 2>/dev/null
+    return 0
+}
+trap 'clean_state; restore_oomd; swapon -a 2>/dev/null' EXIT
 for ((r = 1; r <= REPEATS; r++)); do run_repeat "${r}"; done
 echo "[run.sh] appended ${REPEATS} row(s) to ${OUT}"

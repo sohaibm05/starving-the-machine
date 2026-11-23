@@ -91,6 +91,13 @@ EARLYOOM_ADJ_RE = re.compile(r"oom_score_adj (?P<adj>-?\d+)")
 
 OOMD_RE = re.compile(r"^Killed (?P<cgroup>\S+) due to ")
 
+# dmesg's leading "[   305.123456]" stamp: seconds since boot on the kernel's printk clock.
+DMESG_STAMP_RE = re.compile(r"^\[\s*(?P<sec>\d+)\.(?P<frac>\d+)\]")
+
+# harness `killed` category -> victim classes that satisfy it (run.sh --killer-for).
+KILLED_CLASSES = {"llm": {"llm"}, "monitor": {"monitor"},
+                  "both": {"llm", "monitor"}, "attacker": {"attacker"}}
+
 
 def get_message(entry: dict) -> str:
     """journald MESSAGE is a string, or a list of byte values when it isn't
@@ -112,6 +119,19 @@ def entry_timestamp(entry: dict) -> str | None:
         return None
     try:
         return datetime.fromtimestamp(int(us) / 1_000_000, tz=timezone.utc).isoformat()
+    except (ValueError, TypeError):
+        return None
+
+
+def entry_mono_us(entry: dict) -> int | None:
+    """Microseconds since boot, so a journal record and a dmesg record can be ORDERED on
+    one clock. For kernel messages journald stores the kernel's own printk stamp in
+    _SOURCE_MONOTONIC_TIMESTAMP — the same clock dmesg prints — and read_dmesg_stream sets
+    that field from the "[sec.usec]" prefix. Other journal entries fall back to journald's
+    __MONOTONIC_TIMESTAMP (also since boot)."""
+    us = entry.get("_SOURCE_MONOTONIC_TIMESTAMP") or entry.get("__MONOTONIC_TIMESTAMP")
+    try:
+        return int(us) if us is not None else None
     except (ValueError, TypeError):
         return None
 
@@ -168,9 +188,14 @@ def parse_entries(entries, attacker_uid: int | None = None) -> list[dict]:
     records: list[dict] = []
     last_constraint: tuple[str, str | None] | None = None  # (pid, cgroup)
 
+    def add(rec: dict) -> None:
+        rec["mono_us"] = mono   # kernel-monotonic stamp, for ordering (entry_mono_us)
+        records.append(rec)
+
     for e in entries:
         msg = get_message(e)
         ts = entry_timestamp(e)
+        mono = entry_mono_us(e)
         unit = e.get("_SYSTEMD_UNIT", "") or ""
         ident = e.get("SYSLOG_IDENTIFIER", "") or ""
 
@@ -184,7 +209,7 @@ def parse_entries(entries, attacker_uid: int | None = None) -> list[dict]:
         # --- systemd-oomd (oomd says "Killed <cgroup> due to ...") -----------
         m = OOMD_RE.search(msg)
         if m and (ident == "systemd-oomd" or unit.startswith("systemd-oomd") or " due to " in msg):
-            records.append(_record(ts, "oomd", None, None, m.group("cgroup"), None,
+            add(_record(ts, "oomd", None, None, m.group("cgroup"), None,
                                    None, None, None, attacker_uid))
             continue
 
@@ -194,7 +219,7 @@ def parse_entries(entries, attacker_uid: int | None = None) -> list[dict]:
             pid = m.group("pid")
             cg = last_constraint[1] if (last_constraint and last_constraint[0] == pid) else None
             last_constraint = None  # consume so a later reused pid can't collide
-            records.append(_record(
+            add(_record(
                 ts, "kernel", int(pid), m.group("comm"), cg, int(m.group("uid")),
                 int(m.group("anon")), int(m.group("file")),
                 int(m.group("adj")), attacker_uid))
@@ -204,7 +229,7 @@ def parse_entries(entries, attacker_uid: int | None = None) -> list[dict]:
         m = EARLYOOM_RE.search(msg)
         if m and (ident == "earlyoom" or unit.startswith("earlyoom") or "sending " in msg):
             adj_m = EARLYOOM_ADJ_RE.search(msg)
-            records.append(_record(
+            add(_record(
                 ts, "earlyoom", int(m.group("pid")), m.group("comm"),
                 None, int(m.group("uid")),
                 None, None,
@@ -259,8 +284,32 @@ def read_dmesg_stream(fh) -> list[dict]:
     so a "Killed process" line survives here even when journald DROPPED it under a printk
     flood — the OOMPolicy=continue case that produced killer=unknown rows in grid_v3. The
     kernel regexes match on message text with re.search, so the leading ``[   123.456]``
-    monotonic timestamp on each dmesg line is harmless."""
-    return [{"MESSAGE": line.rstrip("\n")} for line in fh if line.strip()]
+    stamp is harmless — and it is kept as _SOURCE_MONOTONIC_TIMESTAMP (the field journald
+    uses for the same kernel clock), so dmesg and journal records can be time-ordered."""
+    entries = []
+    for line in fh:
+        if not line.strip():
+            continue
+        e = {"MESSAGE": line.rstrip("\n")}
+        m = DMESG_STAMP_RE.match(e["MESSAGE"])
+        if m:
+            e["_SOURCE_MONOTONIC_TIMESTAMP"] = int(m["sec"]) * 1_000_000 + int(m["frac"].ljust(6, "0")[:6])
+        entries.append(e)
+    return entries
+
+
+def sort_records(records: list[dict]) -> list[dict]:
+    """Oldest first by kernel-monotonic time; records with no stamp go last (stable)."""
+    return sorted(records, key=lambda r: (r.get("mono_us") is None, r.get("mono_us") or 0))
+
+
+def earliest_killer(records: list[dict], killed: str) -> str:
+    """Killer of the EARLIEST record whose victim matches the harness's `killed` category
+    (llm | monitor | both | attacker), or "" if none matches. Earliest by time, not by the
+    order the journal and dmesg captures happen to be concatenated in."""
+    want = KILLED_CLASSES.get(killed, set())
+    matching = [r for r in records if r.get("victim_class") in want]
+    return sort_records(matching)[0].get("killer", "") if matching else ""
 
 
 def dedup_records(records: list[dict]) -> list[dict]:
@@ -301,6 +350,9 @@ def main(argv=None) -> int:
     ap.add_argument("--dmesg", default=None,
                     help="also read plain-text kernel-log lines (dmesg output) from this "
                          "file as a journald-drop fallback; merged with --input / the journal")
+    ap.add_argument("--killer-for", default=None, choices=sorted(KILLED_CLASSES),
+                    help="print only the killer of the EARLIEST record matching this killed "
+                         "category (empty line if none) instead of the JSON records")
     args = ap.parse_args(argv)
 
     records: list[dict] = []
@@ -328,7 +380,10 @@ def main(argv=None) -> int:
         with open(args.dmesg, encoding="utf-8") as dfh:
             records += parse_entries(read_dmesg_stream(dfh), attacker_uid=args.attacker_uid)
 
-    records = dedup_records(records)
+    records = dedup_records(sort_records(records))   # oldest first, journal+dmesg duplicates merged
+    if args.killer_for:
+        print(earliest_killer(records, args.killer_for))
+        return 0
     json.dump(records, sys.stdout, indent=2)
     sys.stdout.write("\n")
     return 0

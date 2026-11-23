@@ -29,6 +29,7 @@
 # renamed a field), update the regexes in parse_kills.py and the fixtures here
 # together, keeping the source citation current.
 # =============================================================================
+import json
 import os
 import sys
 import unittest
@@ -259,6 +260,48 @@ class TestDmesgFallback(unittest.TestCase):
         self.assertEqual(a[0]["victim_class"], b[0]["victim_class"])   # same class
         self.assertEqual(len(parse_kills.dedup_records(a + b)), 2)     # distinct cgroups kept
         self.assertEqual(len(parse_kills.dedup_records(a + a)), 1)     # true duplicate merged
+
+
+class TestEarliestKiller(unittest.TestCase):
+    """run.sh attributes a kill to the EARLIEST matching record by kernel-monotonic time,
+    not to whichever record comes first in the concatenated journal + dmesg captures."""
+
+    DMESG_LLM = ["[  290.000100] oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),global_oom,"
+                 "task_memcg=/system.slice/starving-llm.service,task=llama-server,pid=2000,uid=998",
+                 "[  290.000200] " + K_KILL_LLM]
+    # Journal keys are given as a dict: a double-underscore keyword would be name-mangled.
+    JOURNAL_OOMD_LLM = entry(O_SWAP_LLM, **{"SYSLOG_IDENTIFIER": "systemd-oomd",
+                                            "__MONOTONIC_TIMESTAMP": "320000000"})
+
+    def test_dmesg_stamp_becomes_source_monotonic(self):
+        e = parse_kills.read_dmesg_stream(iter(["[  305.123456] hello"]))[0]
+        self.assertEqual(e["_SOURCE_MONOTONIC_TIMESTAMP"], 305123456)
+
+    def test_earliest_wins_over_concatenation_order(self):
+        # Concatenated journal-first, the oomd record (t=320s) comes BEFORE the dmesg kernel
+        # kill (t=290s); a first-match pick would say oomd. The earliest kill was the kernel's.
+        journal = parse_kills.parse_entries([self.JOURNAL_OOMD_LLM], attacker_uid=1001)
+        dmesg = parse_kills.parse_entries(parse_kills.read_dmesg_stream(iter(self.DMESG_LLM)),
+                                          attacker_uid=1001)
+        recs = journal + dmesg
+        self.assertEqual(recs[0]["killer"], "oomd")             # what first-match would pick
+        self.assertEqual(parse_kills.earliest_killer(recs, "llm"), "kernel")
+        self.assertEqual(parse_kills.earliest_killer(recs, "both"), "kernel")
+        self.assertEqual(parse_kills.earliest_killer(recs, "attacker"), "")
+
+    def test_killer_for_cli(self):
+        import contextlib, io, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            j, m = os.path.join(d, "j.json"), os.path.join(d, "d.txt")
+            with open(j, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(self.JOURNAL_OOMD_LLM) + "\n")
+            with open(m, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(self.DMESG_LLM) + "\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                parse_kills.main(["--input", j, "--dmesg", m, "--attacker-uid", "1001",
+                                  "--killer-for", "llm"])
+        self.assertEqual(out.getvalue().strip(), "kernel")
 
 
 if __name__ == "__main__":
