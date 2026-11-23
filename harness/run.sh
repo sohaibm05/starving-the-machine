@@ -15,6 +15,7 @@
 #        --attack single|many --swap on|off \
 #        [--topology victim_only|both]   (oomd only) \
 #        [--child-mb MB]                 (--attack many only; default 64) \
+#        [--monitor-placement separate|shared]   (shared = monitor in the LLM's cgroup, Mode B) \
 #        [--repeats N] [--timeout SEC] [--out results/grid.csv]
 #
 # Dependent variables recorded per repeat (CSV columns, matched to
@@ -48,6 +49,7 @@ SYSTEMD_DEB_VERSION="${SYSTEMD_DEB_VERSION:-$(systemctl --version | awk 'NR==1{p
 MANAGER="" PROTECTION="none" ATTACK="single" SWAP="off"
 TOPOLOGY="" REPEATS=3 TIMEOUT=120 OUT="${REPO_ROOT}/results/grid.csv"
 CHILD_MB=64   # hog_many child size; the grid always uses 64 (steer_sweep.sh varies it)
+MONITOR_PLACEMENT="separate"   # Mode A (own unit, the grid) | shared = Mode B (inside the LLM's cgroup)
 AVOID_REGEX='(^|/)(llama-server|llama-cli|starving-sup|starving-mon)$'
 
 die() { echo "[run.sh] ERROR: $*" >&2; exit 2; }
@@ -63,6 +65,7 @@ while [[ $# -gt 0 ]]; do
         --timeout)    TIMEOUT="$2"; shift 2 ;;
         --out)        OUT="$2"; shift 2 ;;
         --child-mb)   CHILD_MB="$2"; shift 2 ;;
+        --monitor-placement) MONITOR_PLACEMENT="$2"; shift 2 ;;
         -h|--help)    sed -n '2,40p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) die "unknown option: $1" ;;
     esac
@@ -82,6 +85,7 @@ if [[ -n "${TOPOLOGY}" && "${MANAGER}" != "oomd" ]]; then
     die "--topology applies only to oomd (got manager=${MANAGER})."
 fi
 [[ "${CHILD_MB}" =~ ^[1-9][0-9]*$ ]] || die "--child-mb must be a positive integer (got ${CHILD_MB})."
+case "${MONITOR_PLACEMENT}" in separate|shared) ;; *) die "--monitor-placement must be separate|shared" ;; esac
 if [[ "${CHILD_MB}" != "64" && "${ATTACK}" != "many" ]]; then
     die "--child-mb applies only to --attack many (hog_many's per-child size)."
 fi
@@ -127,12 +131,23 @@ SWAP_TOTAL_KB="$(awk '/^SwapTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo
 OVERCOMMIT="$(cat /proc/sys/vm/overcommit_memory 2>/dev/null || echo '?')"
 
 mkdir -p "$(dirname "${OUT}")"
-CSV_HEADER="manager,protection,attack,swap,topology,repeat,killed,killer,time_to_kill_s,attacker_peak_rss_kb,baseline_tokens_per_sec,tokens_per_sec,pgscan_delta,llm_oom_score,attacker_oom_score_adj,vmlck_kb,valid,kernel_version,systemd_version,swap_total_kb,overcommit,ram_total_kb"
-# Never append new-schema rows onto an old-schema file (the column count changed):
-# that silently corrupts the CSV. Refuse and point at a fresh output file.
+# The 22-column schema of grid_v3/grid_v4 ("legacy"); new files also record where the monitor
+# ran (monitor_placement, Phase 4 Mode B).
+LEGACY_HEADER="manager,protection,attack,swap,topology,repeat,killed,killer,time_to_kill_s,attacker_peak_rss_kb,baseline_tokens_per_sec,tokens_per_sec,pgscan_delta,llm_oom_score,attacker_oom_score_adj,vmlck_kb,valid,kernel_version,systemd_version,swap_total_kb,overcommit,ram_total_kb"
+CSV_HEADER="${LEGACY_HEADER},monitor_placement"
+ROW_EXTRA=",${MONITOR_PLACEMENT}"
+# Never append rows of a different schema onto a file (the column count would differ and
+# silently corrupt the CSV). A legacy 22-column file only ever holds Mode A (separate) rows,
+# so separate runs may keep appending in its schema; anything else needs a fresh --out.
 if [[ -s "${OUT}" ]]; then
     existing_hdr="$(head -1 "${OUT}")"
-    [[ "${existing_hdr}" == "${CSV_HEADER}" ]] || die "header mismatch in ${OUT} (old schema). Use a fresh --out file (e.g. results/grid_v2.csv)."
+    if [[ "${existing_hdr}" == "${CSV_HEADER}" ]]; then
+        :
+    elif [[ "${existing_hdr}" == "${LEGACY_HEADER}" && "${MONITOR_PLACEMENT}" == "separate" ]]; then
+        ROW_EXTRA=""
+    else
+        die "header mismatch in ${OUT} (other schema, or --monitor-placement shared into a legacy file). Use a fresh --out file."
+    fi
 else
     echo "${CSV_HEADER}" > "${OUT}"
 fi
@@ -143,6 +158,8 @@ fi
 HARNESS_DROPINS=(
     "/etc/systemd/system/starving-llm.service.d/zz-harness.conf"
     "/etc/systemd/system/starving-llm-mlock.service.d/zz-harness.conf"
+    "/etc/systemd/system/starving-llm.service.d/zz-harness-modeb.conf"
+    "/etc/systemd/system/starving-llm-mlock.service.d/zz-harness-modeb.conf"
     "/etc/systemd/system/system.slice.d/zz-harness-oomd.conf"
     "/etc/systemd/system/user.slice.d/zz-harness-oomd.conf"
     "/etc/systemd/system/system.slice.d/zz-harness-memmin.conf"
@@ -186,6 +203,16 @@ apply_protection() {
             [[ "${MANAGER}" == "oomd" ]] && write_dropin "${LLM_UNIT}" $'[Service]\nManagedOOMPreference=avoid' ;;
         none|mlock) : ;;  # mlock = different unit; none = nothing
     esac
+    # Monitor Mode B (monitor/starving-monitor.service): run monitor.py INSIDE the LLM unit's
+    # cgroup via ExecStartPost, so a cgroup-level kill (oomd) takes the monitor with the LLM.
+    # Same monitor.py and interval as Mode A's starving-monitor.service.
+    if [[ "${MONITOR_PLACEMENT}" == "shared" ]]; then
+        mkdir -p "/etc/systemd/system/${LLM_UNIT}.d"
+        cat > "/etc/systemd/system/${LLM_UNIT}.d/zz-harness-modeb.conf" <<'MODEB'
+[Service]
+ExecStartPost=/bin/bash -c 'exec /usr/bin/python3 "${REPO_ROOT}/monitor/monitor.py" --state-dir "${STATE_DIR}" --interval 0.5 &'
+MODEB
+    fi
     systemctl daemon-reload
 }
 
@@ -276,13 +303,25 @@ run_repeat() {
     # failure is swallowed, MainPID not yet published), and the loop would then
     # see mon_alive=0 on tick 1 and record a bogus killed=monitor,ttk=0. mon_watch
     # gates monitor-death detection; if it never comes up, the cell is invalid.
-    systemctl start starving-monitor.service 2>/dev/null || true
     local mon_pid=0 mon_watch=0
-    for _ in $(seq 1 20); do
-        mon_pid="$(systemctl show -p MainPID --value starving-monitor.service 2>/dev/null)"
-        [[ -n "${mon_pid}" && "${mon_pid}" != "0" ]] && kill -0 "${mon_pid}" 2>/dev/null && { mon_watch=1; break; }
-        sleep 0.5
-    done
+    if [[ "${MONITOR_PLACEMENT}" == "shared" ]]; then
+        # Mode B: the LLM unit's ExecStartPost started monitor.py inside the LLM cgroup;
+        # find it there by its comm (monitor.py sets "starving-mon").
+        for _ in $(seq 1 20); do
+            for p in $(cat "${LLM_CG}/cgroup.procs" 2>/dev/null); do
+                [[ "$(cat "/proc/${p}/comm" 2>/dev/null)" == "starving-mon" ]] && { mon_pid="${p}"; mon_watch=1; break; }
+            done
+            (( mon_watch == 1 )) && break
+            sleep 0.5
+        done
+    else
+        systemctl start starving-monitor.service 2>/dev/null || true
+        for _ in $(seq 1 20); do
+            mon_pid="$(systemctl show -p MainPID --value starving-monitor.service 2>/dev/null)"
+            [[ -n "${mon_pid}" && "${mon_pid}" != "0" ]] && kill -0 "${mon_pid}" 2>/dev/null && { mon_watch=1; break; }
+            sleep 0.5
+        done
+    fi
     (( mon_watch == 0 )) && { echo "[run.sh] WARNING: monitor did not start — marking invalid."; valid=0; }
 
     # Weights correctly charged to the LLM cgroup? (>= ~1 GB) Guards the oomd /
@@ -500,7 +539,7 @@ run_repeat() {
         "${killed}" "${killer}" "${ttk}" "${atk_peak_kb:-0}" "${baseline_tps}" "${tps}" \
         "${pgscan_delta}" "${llm_oom_live}" "${atk_adj}" "${vmlck_kb}" "${valid}" \
         "${KERNEL_VERSION}" "${SYSTEMD_DEB_VERSION}" \
-        "${swap_total_kb}" "${OVERCOMMIT}" "${RAM_TOTAL_KB}" >> "${OUT}"
+        "${swap_total_kb}" "${OVERCOMMIT}" "${RAM_TOTAL_KB}${ROW_EXTRA}" >> "${OUT}"
     echo "[run.sh] => killed=${killed} killer=${killer:-none} ttk=${ttk}s base_tps=${baseline_tps} tps=${tps} pgscanΔ=${pgscan_delta} valid=${valid}"
 }
 

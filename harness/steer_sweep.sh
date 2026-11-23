@@ -66,7 +66,13 @@ for mb in ${SIZES}; do
 
     # Append this size's rows with child_mb as an extra last column (header written once).
     if [[ -f "${tmp}" ]]; then
-        [[ -f "${OUT}" ]] || head -1 "${tmp}" | sed 's/$/,child_mb/' > "${OUT}"
+        want_hdr="$(head -1 "${tmp}"),child_mb"
+        [[ -f "${OUT}" ]] || echo "${want_hdr}" > "${OUT}"
+        # Never append rows of a different width (e.g. run.sh gained a column since OUT began).
+        if [[ "$(head -1 "${OUT}")" != "${want_hdr}" ]]; then
+            echo "[steer_sweep.sh] ERROR: ${OUT} header differs from run.sh's — kept the new rows in ${tmp}."
+            continue
+        fi
         tail -n +2 "${tmp}" | sed "s/\$/,${mb}/" >> "${OUT}"
         rm -f "${tmp}"
     fi

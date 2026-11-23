@@ -5,6 +5,8 @@
 #   REPEATS     — repeats per cell
 #   TIMEOUT     — run.sh --timeout (it raises swap=on runs to 300s itself)
 #   DRY_RUN     — 1 = print what would run, run nothing
+# Optional:
+#   RUN_EXTRA   — array of extra run.sh args for every cell (e.g. --monitor-placement shared)
 # Keeping these in one place means every driver arms the watchdog and drops breadcrumbs
 # identically, so a re-run batch is collected exactly like the grid it supersedes.
 
@@ -73,7 +75,9 @@ run_cell() {  # manager protection attack swap topology
     local topo_arg=()
     [[ "${t}" != "na" ]] && topo_arg=(--topology "${t}")
     echo "$(date +%s) START ${key}" >> "${BREADCRUMB}" 2>/dev/null || true
+    # ${RUN_EXTRA[@]+...}: expands to nothing (not an unbound-variable error) when unset.
     "${SCRIPT_DIR}/run.sh" --manager "${m}" --protection "${p}" --attack "${a}" \
-        --swap "${s}" "${topo_arg[@]}" --repeats "${need}" --timeout "${TIMEOUT}" --out "${OUT}"
+        --swap "${s}" "${topo_arg[@]}" --repeats "${need}" --timeout "${TIMEOUT}" --out "${OUT}" \
+        ${RUN_EXTRA[@]+"${RUN_EXTRA[@]}"}
     echo "$(date +%s) DONE  ${key}" >> "${BREADCRUMB}" 2>/dev/null || true
 }

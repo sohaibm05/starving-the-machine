@@ -443,6 +443,18 @@ class TestOwnerB(unittest.TestCase):
         self.assertEqual(ks["oomd_own"], [])
         self.assertEqual(ks["oomd_off"], {"kernel": 3, "unknown": 2})
 
+        # Phase 4: Mode B rows (monitor in the LLM's cgroup) never merge into the Mode A cell;
+        # a row without the column (grid_v3/v4) is Mode A.
+        base = {"manager": "oomd", "protection": "none", "attack": "many", "swap": "on",
+                "topology": "both", "killed": "attacker", "killer": "oomd"}
+        mixed = analyze_results.aggregate_cells(
+            [base] * 5 + [dict(base, monitor_placement="separate")]
+            + [dict(base, monitor_placement="shared", killed="both")] * 2)
+        by_topo = {c["topology"]: c for c in mixed}
+        self.assertEqual(by_topo["both"]["n_runs"], 6)
+        self.assertEqual(by_topo["both+shared"]["n_runs"], 2)
+        self.assertEqual(by_topo["both+shared"]["c_both"], 2)
+
     def test_run_llm_security_and_gate1_model_size_verdict(self):
         # 1. Extract write_api_key and verify_port_owner from llm/run_llm.sh and test them
         run_llm_text = (REPO_ROOT / "llm/run_llm.sh").read_text(encoding="utf-8")

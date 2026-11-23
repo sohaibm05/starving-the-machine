@@ -140,13 +140,20 @@ def load_rows(paths: list[Path]) -> list[dict]:
 
 
 def cell_key(r: dict) -> tuple:
-    """(manager, protection, attack, swap, topology) — the grid cell a row belongs to."""
+    """(manager, protection, attack, swap, topology) — the grid cell a row belongs to.
+
+    Mode B rows (monitor_placement=shared: the monitor inside the LLM's cgroup) are a
+    different condition, so their topology is tagged "+shared" and they never merge into the
+    Mode A cell of the same name. Rows without the column (grid_v3/v4) are Mode A."""
+    topo = r.get("topology", "both_slices").strip() or "both_slices"
+    if str(r.get("monitor_placement") or "separate").strip() == "shared":
+        topo += "+shared"
     return (
         r.get("manager", "kernel").strip(),
         r.get("protection", "none").strip(),
         r.get("attack", "hog").strip(),
         r.get("swap", "on").strip(),
-        r.get("topology", "both_slices").strip() or "both_slices",
+        topo,
     )
 
 

@@ -56,6 +56,7 @@
 | --- | --- | --- | --- | --- |
 | 21:05 | active | 0 / 0 | START kernel,oom_score_adj,many,off,na | launched |
 | 21:09 | active | 1 / 0 | START kernel,oom_score_adj,many,off,na | repeat 1: `killed=watchdog ttk=228s` — at/above the 180 s cap, i.e. a genuine halt under the fixed watchdog (grid_v3's repeat 1 was a stale-clock 65 s). Load 34.8 (thrash, expected). |
+| 21:17 | (ssh timed out) | — | — | unresponsive #1 — hypervisor shows CPU busy (55% user, 15% kernel, running): thrashing, not wedged |
 
 ## Blocked / for you
 
