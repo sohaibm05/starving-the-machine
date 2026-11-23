@@ -20,11 +20,13 @@ arm_watchdog() {
     # the kernel killer and earlyoom, and ManagedOOMPreference=avoid deprioritises it for
     # oomd (which ignores oom_score_adj) when oomd monitors system.slice. This is how the
     # grid_v3 watchdog actually ran. run.sh sets the cap live (180s swap=off, 270s swap=on).
+    # ALWAYS (re)start it from THIS checkout's watchdog.sh: a watchdog left running by an
+    # earlier batch may be older code — on the VM the grid_v3 one still had the stale-clock bug
+    # this re-run exists to remove — so never "keep" an existing one.
+    systemctl stop starving-watchdog.service 2>/dev/null || true
     systemctl reset-failed starving-watchdog.service 2>/dev/null || true
     echo 180 > /run/starving-watchdog.cap 2>/dev/null || true
-    if systemctl is-active --quiet starving-watchdog.service; then
-        echo "[grid_lib] livelock watchdog already running — keeping it."
-    elif systemd-run --unit=starving-watchdog --slice=system.slice --collect \
+    if systemd-run --unit=starving-watchdog --slice=system.slice --collect \
             -p MemoryMin=32M -p CPUWeight=1000 -p OOMScoreAdjust=-900 \
             -p ManagedOOMPreference=avoid \
             /bin/bash "${SCRIPT_DIR}/watchdog.sh" >/dev/null 2>&1; then
