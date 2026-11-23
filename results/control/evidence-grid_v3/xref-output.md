@@ -12,20 +12,20 @@
 | `kernel,oom_score_adj,many,off,na` | watchdog/watchdog 5 | 65, 76, 251, 180, 220 | 229, 227, 223, 218, 208 | 6 / 128869 |
 | `kernel,mlock,many,off,na` | llm/kernel 5 | 8, 8, 10, 12, 8 | 205, 202, 208, 212, 199 | 6 / 195195 |
 
-## Stale-clock test, repeat by repeat (kill i <-> repeat i)
+## Watch-ended-early test, repeat by repeat (kill i <-> repeat i)
 
 | cell | repeat | killed | time_to_kill_s T | watchdog age A | A - T | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `earlyoom,oom_score_adj,many,off,na` | 1 | watchdog | 164 | 215 | +51 | STALE — clock started 51 s before this repeat's attack |
+| `earlyoom,oom_score_adj,many,off,na` | 1 | watchdog | 164 | 215 | +51 | attack ran 51 s past the recorded ttk — run.sh stopped watching early |
 | `earlyoom,oom_score_adj,many,off,na` | 2 | watchdog | 190 | 196 | +6 | within the 15 s launch/poll slop — not evidence either way |
 | `earlyoom,oom_score_adj,many,off,na` | 3 | no_kill | 0 | 183 | +183 | kill came after this row was decided (no_kill at the timeout) |
 | `earlyoom,oom_score_adj,many,off,na` | 4 | no_kill | 0 | 223 | +223 | kill came after this row was decided (no_kill at the timeout) |
 | `earlyoom,oom_score_adj,many,off,na` | 5 | watchdog | 187 | 195 | +8 | within the 15 s launch/poll slop — not evidence either way |
-| `kernel,oom_score_adj,many,off,na` | 1 | watchdog | 65 | 229 | +164 | STALE — clock started 164 s before this repeat's attack |
-| `kernel,oom_score_adj,many,off,na` | 2 | watchdog | 76 | 227 | +151 | STALE — clock started 151 s before this repeat's attack |
-| `kernel,oom_score_adj,many,off,na` | 3 | watchdog | 251 | 223 | -28 | consistent with a fresh clock |
-| `kernel,oom_score_adj,many,off,na` | 4 | watchdog | 180 | 218 | +38 | STALE — clock started 38 s before this repeat's attack |
-| `kernel,oom_score_adj,many,off,na` | 5 | watchdog | 220 | 208 | -12 | consistent with a fresh clock |
+| `kernel,oom_score_adj,many,off,na` | 1 | watchdog | 65 | 229 | +164 | attack ran 164 s past the recorded ttk — run.sh stopped watching early |
+| `kernel,oom_score_adj,many,off,na` | 2 | watchdog | 76 | 227 | +151 | attack ran 151 s past the recorded ttk — run.sh stopped watching early |
+| `kernel,oom_score_adj,many,off,na` | 3 | watchdog | 251 | 223 | -28 | consistent (run.sh saw the kill late, not early) |
+| `kernel,oom_score_adj,many,off,na` | 4 | watchdog | 180 | 218 | +38 | attack ran 38 s past the recorded ttk — run.sh stopped watching early |
+| `kernel,oom_score_adj,many,off,na` | 5 | watchdog | 220 | 208 | -12 | consistent (run.sh saw the kill late, not early) |
 
 ## oomd monitored cgroups at dump time (max over the cell's repeats)
 

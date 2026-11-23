@@ -444,6 +444,10 @@ run_repeat() {
                 [[ "${_k}" == "populated" && "${_v}" == "0" ]] && atk_alive=0
             done 2>/dev/null < "${atk_cg}/cgroup.events"
         fi
+        # Take the verdict's clock AFTER the probes, with bash's builtin clock (no fork). The
+        # forks above (cat, kill) can stall for minutes in the thrash; an elapsed read at the
+        # top of the tick would then understate ttk by the length of the stall.
+        now="${EPOCHSECONDS}"; elapsed=$(( now - t0 ))
         if (( llm_alive == 0 || mon_alive == 0 )); then
             if (( llm_alive == 0 && mon_alive == 0 )); then killed="both";
             elif (( llm_alive == 0 )); then killed="llm"; else killed="monitor"; fi

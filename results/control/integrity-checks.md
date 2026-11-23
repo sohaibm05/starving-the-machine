@@ -42,6 +42,56 @@ below the victim's size — the DIMVA footprint-fragmentation pattern. (Peak RSS
 not captured on every repeat: the fast kill, ~8–24 s, can beat the 2 Hz sampler;
 several repeats per cell captured it cleanly.)
 
+## Steering sweep — the child size decides the victim (Phase 2, 2026-11-23)
+
+**Question.** If fragmentation is what steers the kill, the victim should change with the size
+of each attacker child. **Run.** `harness/steer_sweep.sh`: kernel killer, no protection,
+many-hog, swap off; `hog_many --child-mb` 64 / 256 / 512 / 1024 / 1536, 3 repeats each.
+Data: [`steer_sweep.csv`](steer_sweep.csv); evidence: [`evidence-grid_v4/`](evidence-grid_v4/).
+
+| child_mb | LLM died | outcome otherwise | LLM live oom_score (median) | tok/s while alive (median of 3) |
+| --- | --- | --- | --- | --- |
+| 64 (the grid's size) | **3/3** (12–28 s) | — | 707 | 13.75 |
+| 256 | 0/3 | watchdog 3/3 | 686 | 11.59 |
+| 512 | 0/3 | watchdog 3/3 | 686 | 6.53 |
+| 1024 | 0/3 | watchdog 3/3 | 691 | **0.00** |
+| 1536 | 0/3 | watchdog 3/3 | 687 | **0.00** |
+
+**Result 1 — steering confirmed, and the flip is between 64 and 256 MB.** With 64 MB children
+the LLM dies every time; with 256 MB or larger it never does. The kernel kills the attacker's
+children instead, which respawn (`OOMPolicy=continue`), so the attack is never contained: every
+≥ 256 MB repeat ends in the watchdog. This is the DIMVA mechanism shown as a dose–response.
+
+**Result 2 — the comparison is against the *reclaimed* LLM, not its 1.2 GB start.** The flip
+happens far below 1.2 GB: 256 MB children are much smaller than the LLM's initial resident set,
+yet the LLM survives. The LLM's live `oom_score` explains it. `/proc/PID/oom_score` shows
+`(1000 + 1000·badness/totalpages)·2/3` (`mm/oom_kill.c`, `fs/proc/base.c`), so with
+`oom_score_adj=0` and swap off, 686–707 means badness ≈ 3–6 % of the 4 GB RAM — about
+**115–240 MB resident**. Reclaim has evicted most of the clean mmap'd weights. Children of
+256 MB+ are each bigger than that, so the kernel picks them; 64 MB children are smaller, so the
+LLM is the largest single process and dies. *Correction to the paragraph above:* "each child
+smaller than the 1.2 GB LLM" is not the condition; **"each child smaller than the LLM's resident
+size at the moment of the OOM"** is. Mmap reclaim shrinks that size, and so the attacker has to
+fragment *finer* than the reclaimed LLM.
+
+**Result 3 — survival is not service (reported, cause inferred).** At 1024 and 1536 MB the LLM
+survives every repeat but its median tokens/sec over the attack is **0.00**. It is not killed
+but not serving either: a denial of service the kill-rate metric does not count. *Caveat:* we
+read this from the LLM's `tokens_per_sec` state file; we did not check whether the server was
+stalled or only its reporter. One 512 MB repeat is also 0.00.
+
+**Caveats.** (1) n = 3 per size; the flip point is bracketed (64 → 256), not located. (2) 6 of
+the 12 watchdog rows have a recorded time-to-kill far below the watchdog's own age for that
+scope (`evidence-grid_v4/xref-output.md`), so those ttk values are lower bounds (the run.sh
+measurement artifact in `killer-attribution.md`). (3) `attacker_peak_rss_kb` in this file is not
+a resident size for most rows (up to 66 GB on a 4 GB VM): when `memory.peak` reads 0 after the
+scope is gone, run.sh falls back to the hog's progress file, which is `children × child_mb`
+for every child spawned and not yet reaped — including children still allocating, or stuck
+in reclaim (`attacker/hog_many.c` `write_progress`). Read it as "memory requested", not peak RSS. (4) The three 64 MB LLM deaths are
+`killer=unknown` (ring-buffer overrun; `killer-attribution.md`). The kernel is the only
+manager armed, and the earlyoom and oomd daemons were not running, so the kernel is the
+inferred killer.
+
 ## Check #4 — CVE-2026-15059 (systemd-oomd Varlink path-traversal kill)
 
 **Goal.** An unpatched oomd would allow a *different* attack class (direct kill via

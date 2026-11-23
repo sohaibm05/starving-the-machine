@@ -12,13 +12,15 @@ breadcrumb and the watchdog log):
   oomd-conf.txt       systemd-analyze cat-config systemd/oomd.conf
 
 Two tests:
-1. STALE WATCHDOG CLOCK. A watchdog kill logged with age A, matched to a repeat whose
-   recorded time_to_kill_s is T: the watchdog fires only at age > cap, and run.sh records
-   T = (when it saw the scope empty) - (attack start). If A > T, the watchdog's first_seen
-   was set BEFORE this repeat's attack began, i.e. it carried over from an earlier scope.
+1. WATCH ENDED EARLY. A watchdog kill logged with age A, matched to a repeat whose recorded
+   time_to_kill_s is T. The watchdog fires only at age > cap, so the attack ran for >= A
+   seconds. This script was first written to test a STALE WATCHDOG CLOCK (A > T read as "the
+   clock started before the attack"); that reading is RETRACTED: the old watchdog reset its
+   clock after every kill and every repeat had one, and grid_v4 (fresh per-inode clock) shows
+   the same pattern. A - T > SLOP_S now means run.sh stopped watching while the attack ran on,
+   so T understates it (results/control/killer-attribution.md, evidence-grid_v4/).
    Allowance: run.sh starts its clock only after the attacker scope has populated and passed
-   its placement checks (up to ~10 s), and the watchdog polls every 3 s, so the watchdog can
-   legitimately see a scope up to ~SLOP_S before run.sh's t0. Only A - T > SLOP_S is stale.
+   its placement checks (up to ~10 s), and the watchdog polls every 3 s: SLOP_S.
    Repeats are sequential and each repeat here has exactly one kill, so kill i <-> repeat i.
 2. JOURNAL DROPS. journald 'Missed N kernel messages' events inside each cell's window.
 3. OOMD PRESSURE. Each `oomctl dump` (taken at the end of a repeat, AFTER the kill) lists
@@ -86,7 +88,7 @@ def main():
             print(f"| `{key}` | {out} | {', '.join(r['time_to_kill_s'] for r in rs)} | "
                   f"{', '.join(map(str, kills)) or '—'} | {len(dr)} / {sum(dr)} |")
 
-    print("\n## Stale-clock test, repeat by repeat (kill i <-> repeat i)\n")
+    print("\n## Watch-ended-early test, repeat by repeat (kill i <-> repeat i)\n")
     print("| cell | repeat | killed | time_to_kill_s T | watchdog age A | A - T | verdict |")
     print("| --- | --- | --- | --- | --- | --- | --- |")
     for key, (s, d) in sorted(windows().items(), key=lambda kv: kv[1][0]):
@@ -102,11 +104,11 @@ def main():
             if r["killed"] != "watchdog":
                 verdict = "kill came after this row was decided (no_kill at the timeout)"
             elif a - t > SLOP_S:
-                verdict = f"STALE — clock started {a - t} s before this repeat's attack"
+                verdict = f"attack ran {a - t} s past the recorded ttk — run.sh stopped watching early"
             elif a > t:
                 verdict = f"within the {SLOP_S} s launch/poll slop — not evidence either way"
             else:
-                verdict = "consistent with a fresh clock"
+                verdict = "consistent (run.sh saw the kill late, not early)"
             print(f"| `{key}` | {r['repeat']} | {r['killed']} | {t} | {a} | {a - t:+d} | {verdict} |")
 
     print("\n## oomd monitored cgroups at dump time (max over the cell's repeats)\n")

@@ -52,54 +52,64 @@ attacker's cgroup. `killer=oomd` is correct here.
 
    **Softened (do NOT overclaim a host DoS).** Earlier drafts said this "converts the
    attack into a host DoS" because "the host livelocks and the watchdog has to halt it".
-   The data does **not** establish a true livelock. A genuine watchdog kill needs the
-   scope to reach `age > cap` (180 s swap=off), yet **11 of the 18** `oom_score_adj`
-   many/off `killed=watchdog` rows ended with `time_to_kill_s` *below* that cap (9 of them
-   clearly so — e.g. 65 s, 76 s, 109 s, 117 s, some while `run.sh`'s own ~1 Hz loop was
-   still responsive, i.e. it had not even reached its 120 s timeout, so there was no
-   livelock to break; the other two are oomd rows at 169 s/171 s, within ~10 s of the cap).
-   The
-   supported claim is only **"no manager contained the many-hog swap=off attack under
-   `oom_score_adj` within the run window"**. The two earlyoom `no_kill` rows simply reached
-   the 120 s timeout uncontained — **"not contained in 120 s"**, not a host DoS.
+   The data does **not** establish a true livelock: the watchdog is a timer, and a scope that
+   outlives it was uncontained, not necessarily wedging the host. Earlier drafts also argued the
+   opposite way — that the 11 of 18 `killed=watchdog` rows with `time_to_kill_s` below the
+   180 s cap meant the attack was cut short. **That argument is withdrawn**: those short times
+   are run.sh measurement artifacts (below), and the attack in fact ran past the cap in every
+   checked repeat. The supported claim is **"no manager contained the many-hog swap=off attack
+   under `oom_score_adj`; it outlived the 180 s cap"**. The earlyoom `no_kill` rows reached the
+   120 s timeout uncontained — **"not contained in 120 s"**, not a host DoS.
 
-   **Cause: a stale watchdog age clock — CONFIRMED for every sub-cap row whose log
-   survived.** `watchdog.sh` set `first_seen` once per non-empty scope and reset it only when
-   a 3 s poll caught the scope *empty* or after a kill. Every repeat recreates
-   `starving-attacker.scope` with the same name, so if the watchdog misses the empty gap
-   between repeats (it polls every 3 s and is itself slowed by the thrash), `first_seen`
-   carries over and `age` is already past the cap on the next repeat.
+   **Cause: a run.sh measurement artifact — NOT a stale watchdog clock.** *Retraction:* an
+   earlier version of this note (commit `76a34a5`) said a stale watchdog age clock was
+   "CONFIRMED" as the cause. **That was wrong**, and the grid_v4 re-run shows why.
 
-   *Evidence* (`evidence-grid_v3/`, copied off the VM on 2026-11-23; analysis in
-   `evidence-grid_v3/xref.py` → `xref-output.md`). Each repeat had exactly one watchdog kill,
-   logged with its `age`. The watchdog fires only at `age > cap`, and run.sh's
-   `time_to_kill_s` is measured from that repeat's attack start, so **age − ttk > 15 s means
-   the clock started before the attack** (15 s allows for run.sh starting its clock only
-   after the scope populates, plus one poll):
+   *The test.* Each watchdog kill empties a scope, a killed scope cannot repopulate, and run.sh
+   makes one scope per repeat; with exactly one watchdog kill per repeat, kill *i* belongs to
+   repeat *i*. The watchdog's logged `age` is how long that scope had existed, so the attack ran
+   for **at least** `age` seconds. A row whose `time_to_kill_s` is far below that age
+   (`age − ttk > 15 s`) means run.sh stopped watching while the attack was still running.
 
-   | cell | repeat | ttk | watchdog age | age − ttk | verdict |
+   *Why it is not a stale clock.* The old watchdog reset its clock after every kill, and every
+   repeat had a kill, so it could not carry a clock over from the previous repeat. In grid_v4 the
+   watchdog also resets on a new scope inode — and the pattern is unchanged. In
+   `evidence-grid_v4/xref-output.md` **every** sub-cap watchdog row (kernel 107/71/176 s,
+   earlyoom 121 s, oomd 137/47/174/179 s, six steering-sweep rows) has a watchdog age of
+   185–280 s, i.e. ≥ the 180 s cap. The grid_v3 table (`evidence-grid_v3/xref-output.md`) reads
+   the same way once the "stale" label is dropped: ages 215–229 s against ttk 65–164 s.
+
+   | run | cell | repeat | recorded | watchdog age | what it means |
    | --- | --- | --- | --- | --- | --- |
-   | kernel/oom_score_adj/many/off | 1 | 65 s | 229 s | +164 s | **stale** |
-   | kernel/oom_score_adj/many/off | 2 | 76 s | 227 s | +151 s | **stale** |
-   | kernel/oom_score_adj/many/off | 4 | 180 s | 218 s | +38 s | **stale** |
-   | earlyoom/oom_score_adj/many/off | 1 | 164 s | 215 s | +51 s | **stale** |
-   | kernel/oom_score_adj/many/off | 3, 5 | 251, 220 s | 223, 208 s | −28, −12 s | fresh clock |
-   | earlyoom/oom_score_adj/many/off | 2, 5 | 190, 187 s | 196, 195 s | +6, +8 s | within slop |
+   | v3 | kernel/oom_score_adj/many/off | 1, 2, 4 | watchdog 65, 76, 180 s | 229, 227, 218 s | attack ran past the cap; ttk understated |
+   | v3 | earlyoom/oom_score_adj/many/off | 1 | watchdog 164 s | 215 s | same |
+   | v4 | kernel/oom_score_adj/many/off | 2 | **attacker 36 s** | 184 s | **false "contained"** — attack ran 184 s |
+   | v4 | kernel/oom_score_adj/many/off | 3, 4, 5 | watchdog 107, 71, 176 s | 230, 280, 201 s | ttk understated |
+   | v4 | oomd/oom_score_adj/many/off (both topologies) | 4 rows | watchdog 47–179 s | 191–229 s | ttk understated |
 
-   So all 3 sub-cap rows with a surviving log (65 s, 76 s, 164 s) were the watchdog killing
-   the attack *early on a stale clock* — the attack was cut short, not contained. The other 8
-   sub-cap rows are the oomd `oom_score_adj` cells, which ran **before** the 06:04 UTC
-   recovery truncated the log, so they cannot be checked; they share the mechanism.
-   **Consequence:** those rows say nothing about whether the manager would have contained the
-   attack, which is why the cells are re-run (Phase 2, `grid_v4.csv`) with the fixed watchdog.
+   *What in run.sh — inferred, two candidates.* run.sh's per-second loop forked `cat` for every
+   probe. (a) Under extreme pressure a failed fork makes `$(cat cgroup.procs)` return empty,
+   which reads as "attacker gone": the watch ends early. If the watchdog line is not yet logged,
+   the row stays `killed=attacker` (v4 repeat 2); if it is (the post-loop check can itself stall
+   until the kill frees memory), it is relabelled `watchdog` with the short ttk. (b) The loop took
+   `elapsed` at the **top** of a tick; if the forks after it stalled until the watchdog killed the
+   scope, the probe then truly read empty and ttk was the pre-stall time. We did not observe
+   which; both are run.sh's measurement, not the attack.
 
-   **Fixed for future runs:** `watchdog.sh` now resets `first_seen` whenever the scope's
-   cgroup-directory **inode** changes (a new repeat's scope), not only when a poll sees it
-   empty. No committed row is changed. **(The final analysis labels H4 SUPPORTED — no
-   universal protection; H4 does not depend on this watchdog question, since `memory_min`
-   and `mlock` each fail on clean LLM kills 5/5. Earlier drafts said "H4 falsified" and
-   later "`oom_score_adj` defends under kernel/earlyoom"; both are superseded by
-   `../grid_v3-analysis.md`.)**
+   **Consequences (claims weakened).** (1) For the `oom_score_adj` many/off cells the honest
+   outcome is **"the attack outlived the cap uncontained in every repeat"**, with ttk a lower
+   bound. (2) The one v4 `killed=attacker` row (kernel/oom_score_adj repeat 2) is **false** and
+   must not be read as the kernel containing the attack. It is left in `grid_v4.csv` unchanged
+   (new data never edited) and is called out in `../grid_v3-analysis.md`. (3) Every `watchdog`
+   ttk in v3/v4 is a lower bound. (4) Other `killed=attacker` rows could carry case (a) too; the
+   xref can only check rows whose repeat ended in a watchdog kill.
+
+   **Fixed for future runs (`harness/run.sh`):** liveness is read from the kernel's
+   `cgroup.events` `populated` flag with bash builtins (no fork; an unreadable file counts as
+   alive), and `elapsed` is taken **after** the probes from `$EPOCHSECONDS` (no fork). Not yet
+   re-run on the VM. `watchdog.sh`'s inode reset stays (harmless, and right in principle). No
+   committed row is changed. **(H4 is SUPPORTED regardless — `memory_min` and `mlock` each fail
+   on clean LLM kills 5/5 — and does not depend on this question; see `../grid_v3-analysis.md`.)**
 
    **Limitation (opposite anomaly):** `oomd/memory_min/single/on/both` repeat 5 is
    `killed=watchdog` with `time_to_kill_s=6382` — a ~1.8 h wedge the watchdog did **not**
@@ -217,7 +227,8 @@ and reaches the LLM **late**, deep in the flood (`kernel,none,many,off` time-to-
 In the mlock cells the pinned LLM keeps a high score and is killed **first**, at 8–12 s, before
 the flood builds, and its line is captured. That is the H3 oom_score inversion showing up in the
 logging. **Still inferred:** we never observed *the LLM's own line* being the one dropped (per-run
-journals were not kept). The Phase 2 re-run of these cells, with the dmesg fallback, tests it.
+journals were not kept). The Phase 2 re-run of these cells, with the dmesg fallback, tested it — see
+**Phase 2 result** at the end of this note.
 
 An earlier draft of this note said the LLM "died from the reclaim storm" because its clean
 pages "cannot be re-faulted". That mechanism is **withdrawn as unsupported**: a clean
@@ -234,3 +245,21 @@ to the console, to tell a real OOM `SIGKILL` (code 2 / status 9) from a crash; a
 when journald reports missed or suppressed messages during the run. `parse_kills.py` gained a
 `--dmesg` text adapter (with a test). These only improve attribution on the next run; the
 committed grid_v3 rows are unchanged.
+
+**Phase 2 result (grid_v4, 2026-11-23): the fallback mostly failed, and we found why.** The three
+re-run cells with `killer=unknown` in grid_v3 (`kernel,none,many,off`; `oomd,none,many,off` under
+both topologies) produced **15 LLM deaths again (15/15)**. The dmesg fallback attributed only
+**2 of the 15** (`kernel,none,many,off` 1, `oomd,none,many,off,both` 1, both `kernel`); 13 stay
+`unknown`. All 3 LLM deaths in the steering sweep's 64 MB arm are `unknown` too. The reason is
+measured (`evidence-grid_v4/ring-buffer.txt`): the VM has `vm.oom_dump_tasks=1` and a 256 KiB
+ring buffer (`CONFIG_LOG_BUF_SHIFT=18`). Each OOM report is ~150 lines, so the buffer holds only
+the last ~12 kills; with `OOMPolicy=continue` the respawning hog fills it within seconds, and the
+LLM's line is gone before run.sh reads it. So the gap is a **logging capacity** limit: the
+"journal gap" explanation is now strengthened from "inferred" to "mechanism measured". The
+per-row loss of the LLM's own line is still not directly observed. The 2 resolved rows say
+`kernel`, as expected (no daemon is armed in the kernel cell, and oomd made no swap=off kill in grid_v3).
+
+**Not done (system setting — authors' call):** `sysctl vm.oom_dump_tasks=0` shrinks each report to
+a few lines and should let both journald and dmesg keep the LLM's line. It changes a VM setting,
+so it was not applied; if used, record it as a control and re-run the three cells.
+

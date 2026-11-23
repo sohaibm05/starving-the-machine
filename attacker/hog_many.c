@@ -10,12 +10,14 @@
  *
  * Why many small children (the steering trick): the kernel OOM killer and
  * earlyoom both kill the single process with the *highest* oom_score. If the
- * attacker's memory is split across many children that are each far smaller than
- * the LLM's resident set (~600 MB after reclaim), then no individual attacker
+ * attacker's memory is split across many children that are each smaller than
+ * the LLM's resident set AT THE MOMENT OF THE OOM, then no individual attacker
  * process is the fattest target -- so the one kill the score-based managers make
  * can land on the big victim (the LLM) instead of on the attacker. A single
- * giant hog, by contrast, usually just gets itself killed. 64 MB per child keeps
- * every child well below the LLM's resident size.
+ * giant hog, by contrast, usually just gets itself killed. Reclaim shrinks an
+ * mmap'd LLM to roughly 115-240 MB resident under this attack (its live oom_score
+ * in results/control/steer_sweep.csv), so 64 MB children stay below it, while
+ * 256 MB+ children do not and get killed instead (results/control/integrity-checks.md).
  *
  * --respawn replaces killed children so the aggregate pressure is sustained even
  * as the manager picks children off. --progress-file gets the total MiB believed

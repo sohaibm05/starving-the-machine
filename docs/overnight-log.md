@@ -98,7 +98,8 @@ Before launching I copied, read-only, what grid_v3 left on the VM (it had not re
 the 06:04 UTC recovery) into `results/control/evidence-grid_v3/`, with a cross-reference
 script (`xref.py` → `xref-output.md`). Written up in `results/control/killer-attribution.md`.
 
-1. **Stale watchdog clock: CONFIRMED** (was "suspected, unverified"). For every sub-cap
+1. **~~Stale watchdog clock: CONFIRMED~~ — RETRACTED 2026-11-24 03:50, see "Session 2" below.**
+   (was "suspected, unverified"). For every sub-cap
    `killed=watchdog` row whose log survived — kernel/oom_score_adj 65 s and 76 s, earlyoom 164 s —
    the logged watchdog `age` exceeds that repeat's time-to-kill by 51–164 s (beyond a 15 s
    launch/poll allowance), so the clock started before the repeat's attack: the watchdog cut
@@ -121,7 +122,55 @@ script (`xref.py` → `xref-output.md`). Written up in `results/control/killer-a
 | claim | change | why |
 | --- | --- | --- |
 | oomd pressure duration "30 s" | **corrected → 20 s** | VM runs Ubuntu's drop-in, verified by cat-config and every oomctl dump |
-| stale watchdog clock "suspected, unverified" | **strengthened → confirmed** for the 3 logged sub-cap rows | watchdog log age vs repeat time-to-kill |
+| stale watchdog clock "suspected, unverified" | ~~strengthened → confirmed~~ **RETRACTED** (Session 2) | the old watchdog reset its clock after every kill, and grid_v4 with a fresh clock shows the same pattern: run.sh ended its watch early |
 | killer=unknown "journal gap, unverified" | **partly strengthened** — drops observed; per-row loss still inferred | journald Missed-message log; drops also in cells that attributed fine |
 | "why oomd didn't fire" — inferred | **partly measured**, with a stated gap | oomctl dumps exist only for the mlock victim_only cell |
 | "stale clock" sentence in the H4 summary | now conditional on the data, cites the evidence | so it stays true once grid_v4 supersedes the cells |
+
+---
+
+## Session 2 — 2026-11-24 (resumed after the usage limit)
+
+### Check-ins
+| host time | unit | rows | note |
+| --- | --- | --- | --- |
+| ~03:30 | `starving-rerun` inactive | grid_v4 40 / steer 15 | Phase 2 batch finished overnight; both CSVs + evidence copied read-only into the repo |
+| 03:41 | `starving-modeb` launched | — | Phase 4 option (a) (Phase 2 done, >2 h left): `modeb_cells.sh --out /opt/starving-results/modeB.csv`, systemd-run unit as in decision 2 |
+| 03:50 | `starving-modeb` active | modeB 6 | load 7–8; oomd/none/many/on/both repeat 1 = **killed=both, killer=oomd, 67 s** |
+
+### Decisions
+6. **Phase 4: option (a), run Mode B on the VM.** Phase 2 had finished and >2 h remained.
+   Deployed `run.sh`, `grid_lib.sh`, `modeb_cells.sh` by scp (sha256-checked); smoke test
+   `oomd/none/single/on/both --monitor-placement shared` gave attacker/oomd, valid=1.
+7. **Did not set `vm.oom_dump_tasks=0`** although it is the measured cause of the
+   `killer=unknown` rows: it is a system setting. Recorded as a recommendation.
+8. **Did not re-run the oom_score_adj many/off cells with the run.sh probe fix** while Mode B
+   runs (one batch at a time). It would test the diagnosis below. `rerun_cells.sh` has no
+   cell filter: `--out /opt/starving-results/grid_v5.csv` re-runs all 8 cells (~2.5 h); trim
+   its cell list to the 4 `oom_score_adj,many,off` cells for a ~1 h run.
+
+### Findings
+1. **Stale watchdog clock — RETRACTED.** In grid_v4 every repeat had one watchdog kill at
+   age ≥ 184 s, yet run.sh recorded ttk 36–179 s on 9 grid rows and 6 sweep rows, and one row
+   `killed=attacker` (kernel/oom_score_adj repeat 2, 36 s vs age 184 s). The watchdog cannot be
+   stale there (fresh per-inode clock; and the old one reset after every kill). The error is
+   run.sh's: its watch ended while the attack ran on. Cause inferred, two candidates (forked
+   probe misreading; loop stalling with `elapsed` taken before the stall); both fixed in
+   `run.sh` (builtin `cgroup.events` read; `$EPOCHSECONDS` after the probes). Not re-run.
+2. **`killer=unknown` mechanism measured.** `vm.oom_dump_tasks=1` + 256 KiB ring buffer +
+   ~150-line OOM reports → the buffer holds ~12 kills. The dmesg fallback resolved 2 of 15.
+3. **Steering sweep.** 64 MB children → LLM dies 3/3; ≥ 256 MB → LLM survives 12/12. The bar
+   is the *reclaimed* LLM (~115–240 MB from its live oom_score), not 1.2 GB. At 1024/1536 MB
+   the surviving LLM served 0.00 tok/s.
+
+### Claims weakened or corrected (Session 2)
+| claim | change | why |
+| --- | --- | --- |
+| "stale watchdog clock confirmed" | **retracted** | see Finding 1 |
+| sub-cap watchdog rows "the attack was cut short" | **reversed**: the attack ran past the cap; ttk is a lower bound | watchdog age ≥ cap in every checked repeat |
+| "oom_score_adj: the kernel contained the attack once" (v4 `attacker` row) | **not containment** | that scope was killed by the watchdog at 184 s |
+| H4 text "run.sh's loop was still running — no livelock yet" | **removed** | the loop's own timing is the thing in doubt |
+| "each child smaller than the 1.2 GB LLM" (integrity-checks, hog_many.c "~600 MB") | **corrected → smaller than the reclaimed LLM (~115–240 MB)** | steering sweep + live oom_score |
+| dmesg fallback "resolved 3" | **corrected → 2 of 15** | recount |
+| `attacker_peak_rss_kb` in the sweep | **flagged**: often "memory requested", not resident (up to 66 GB) | progress-file fallback after the scope is gone |
+

@@ -18,9 +18,11 @@ oomd arm, then the earlyoom and kernel arms).
 `xref-output.md`. Run from the repo root: `python results/control/evidence-grid_v3/xref.py`.
 What it shows is written up in `../killer-attribution.md`:
 
-1. **Stale watchdog clock — confirmed** for every sub-cap `killed=watchdog` row whose log
-   survived (kernel 65 s and 76 s, earlyoom 164 s): the logged `age` exceeds the repeat's own
-   time-to-kill by 51–164 s, so the clock started before that repeat's attack.
+1. **Sub-cap watchdog rows: run.sh stopped watching early** (kernel 65 s, 76 s, 180 s; earlyoom
+   164 s): the logged watchdog `age` (215–229 s) exceeds the recorded time-to-kill, so the attack
+   ran past the cap and the ttk is an understatement. *Retracted:* this was first read as a
+   **stale watchdog clock**, "confirmed". That was wrong — the watchdog reset its clock after
+   every kill, and grid_v4 (fresh clock) shows the same pattern; see `../evidence-grid_v4/`.
 2. **journald dropped kernel messages** in every many-hog × swap=off cell window (149
    "Missed N kernel messages" events) — the setting behind the `killer=unknown` rows.
 3. **oomd pressure:** where oomd killed, the cgroup over its 60 % limit was the attacker's

@@ -12,6 +12,8 @@
 #   oom_score_adj x many x swap=off  (kernel, earlyoom, oomd victim_only + both)
 #       11/18 killed=watchdog rows ended below the 180s cap — collected before the
 #       watchdog stale-clock fix (harness/watchdog.sh inode reset).
+#       (That diagnosis was RETRACTED after this re-run: the short times were run.sh
+#       ending its watch early. See results/control/killer-attribution.md.)
 #   kernel/none/many/off, oomd/none/many/off (victim_only + both)
 #       killer=unknown — collected before run.sh's dmesg attribution fallback.
 #   kernel/memory_min/single/off

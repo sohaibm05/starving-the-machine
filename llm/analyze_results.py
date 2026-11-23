@@ -617,15 +617,14 @@ def evaluate_hypotheses(cells: list[dict], gate1: dict | None = None) -> dict[st
     osa_kill_str = f"{_osa_kill_cell['llm_kills']}/{_osa_kill_cell['n_runs']}" if _osa_kill_cell else ""
     osa_none_str = f"{osa_none_kills}/{osa_none_n}" if _osa_none_cell else ""
     # Watchdog-row anomaly (Item 1): among the oom_score_adj many/off cells, how many
-    # killed=watchdog rows ended BELOW the 180s cap — i.e. the scope could not have been
-    # old enough for a legitimate kill, so the watchdog likely fired on a stale clock.
+    # killed=watchdog rows ended BELOW the 180s cap. The watchdog only kills at age >= cap, so
+    # the attack ran longer than recorded: run.sh ended its watch early (killer-attribution.md).
     _osa_wd_cells = [c for c in cells if c["protection"] == "oom_score_adj"
                      and c["attack"] == "many" and c["swap"] == "off"]
     osa_wd_total = sum(c["watchdog_kills"] for c in _osa_wd_cells)
     osa_wd_below = sum(c["watchdog_below_cap"] for c in _osa_wd_cells)
-    # ...and how many of those ended even before run.sh's own timeout (loop provably alive).
-    osa_wd_responsive = sum(1 for c in _osa_wd_cells for t in c["watchdog_ttks"]
-                            if 0 < t < RUN_TIMEOUT_S.get(c["swap"], RUN_TIMEOUT_S["off"]))
+    # killed=attacker rows in the same cells (grid_v4: shown false by the watchdog log).
+    osa_atk = sum(c["attacker_kills"] for c in _osa_wd_cells)
     # Does EVERY such cell end only in watchdog halts / uncontained no_kills (zero clean kills)?
     osa_all_halted = bool(_osa_wd_cells) and all(
         c["watchdog_kills"] + c["no_kills"] == c["n_runs"] for c in _osa_wd_cells)
@@ -840,13 +839,15 @@ def evaluate_hypotheses(cells: list[dict], gate1: dict | None = None) -> dict[st
                         f"It is NOT established that this is a true host livelock: {osa_wd_below} of those "
                         f"{osa_wd_total} killed=watchdog rows ended with time_to_kill_s below the "
                         f"{WATCHDOG_CAP_S['off']}s cap"
-                        + (f", {osa_wd_responsive} of them even before run.sh's own {RUN_TIMEOUT_S['off']}s "
-                           f"timeout (so its loop was still running — no livelock yet)" if osa_wd_responsive else "")
-                        + ". That short time is a harness artifact, not an early kill: with the watchdog's "
-                        "per-scope clock (grid_v4) every attacker scope in these cells still had to be "
-                        "killed by the watchdog at age >= the cap, so run.sh's attacker-liveness probe ended "
-                        "its watch early (fixed in harness/run.sh; results/control/killer-attribution.md, "
-                        "results/control/evidence-grid_v4/). The attack outlived the cap uncontained. "
+                        + ". That short time is a harness artifact, not an early kill: the watchdog's own log "
+                        "(per-scope clock, grid_v4) shows every such scope was killed at age >= the cap, so "
+                        "run.sh ended its watch while the attack ran on (a forked probe misreading, or the "
+                        "loop stalling — inferred; both fixed in harness/run.sh; "
+                        "results/control/killer-attribution.md, results/control/evidence-grid_v4/). "
+                        "The attack outlived the cap uncontained; treat these ttk values as lower bounds. "
+                        + (f"The {osa_atk} killed=attacker row(s) in these cells are not evidence of "
+                           f"containment either: the one checked (kernel repeat 2, 36s) had its scope "
+                           f"killed by the watchdog at age 184s. " if osa_atk else "")
                         if osa_wd_below else
                         (f"All {osa_wd_total} killed=watchdog rows ran to at least the {WATCHDOG_CAP_S['off']}s "
                          f"cap, so they are genuine watchdog halts of an attack no manager contained. "
@@ -967,8 +968,10 @@ def render_caveats(cells: list[dict], superseded: list[tuple]) -> list[str]:
                f"dumps (see results/control/killer-attribution.md).")
     out.append(f"- {n_wd_below} of {n_wd} `killed=watchdog` rows record a time_to_kill_s below the watchdog cap "
                f"({WATCHDOG_CAP_S['off']}s swap=off / {WATCHDOG_CAP_S['on']}s swap=on) — a harness artifact: "
-               f"run.sh's attacker-liveness probe ended its watch early while the attack was still running "
-               f"(results/control/killer-attribution.md); the probe is fixed in harness/run.sh for later runs.")
+               f"run.sh ended its watch early while the attack was still running (cause inferred: a forked "
+               f"probe misreading or the loop stalling; results/control/killer-attribution.md). These ttk "
+               f"values are lower bounds, and a killed=attacker row can carry the same error. Both causes "
+               f"are fixed in harness/run.sh for later runs, not yet re-run.")
     out.append("- The grid's `tokens_per_sec` is a median over an attack window that ends at the kill, so it "
                "dilutes the reclaim slowdown; H5's primary evidence is the Gate 1 premise runs.")
     if thin:
