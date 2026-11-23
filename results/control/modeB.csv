@@ -1,0 +1,11 @@
+manager,protection,attack,swap,topology,repeat,killed,killer,time_to_kill_s,attacker_peak_rss_kb,baseline_tokens_per_sec,tokens_per_sec,pgscan_delta,llm_oom_score,attacker_oom_score_adj,vmlck_kb,valid,kernel_version,systemd_version,swap_total_kb,overcommit,ram_total_kb,monitor_placement
+oomd,none,many,on,both,1,both,oomd,67,4521984,15.83,13.80,458624,740,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,1048572,1,4003912,shared
+oomd,none,many,on,both,2,attacker,oomd,56,3145728,8.42,7.99,352234,808,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,1048572,1,4003912,shared
+oomd,none,many,on,both,3,attacker,oomd,49,3407872,15.23,12.11,120955,808,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,1048572,1,4003912,shared
+oomd,none,many,on,both,4,attacker,oomd,53,3211264,15.94,6.34,165544,808,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,1048572,1,4003912,shared
+oomd,none,many,on,both,5,attacker,oomd,50,3211264,1.23,13.41,640215,809,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,1048572,1,4003912,shared
+oomd,none,single,on,both,1,attacker,oomd,39,2589764,12.2,6.95,287452,813,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,1048572,1,4003912,shared
+oomd,none,single,on,both,2,attacker,oomd,32,2525444,9.21,5.28,307405,810,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,1048572,1,4003912,shared
+oomd,none,single,on,both,3,attacker,oomd,39,2851840,15.29,8.25,47017,817,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,1048572,1,4003912,shared
+oomd,none,single,on,both,4,attacker,oomd,39,2571256,15.2,17.19,115322,808,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,1048572,1,4003912,shared
+oomd,none,single,on,both,5,attacker,oomd,31,2769920,12.62,2.42,140709,808,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,1048572,1,4003912,shared

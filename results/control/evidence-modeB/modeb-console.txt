@@ -1,0 +1,29 @@
+[grid_lib] livelock watchdog armed (system.slice).
+[grid_lib] cell oomd,none,many,on,both — have 0, running 5 more
+[run.sh] swap=on: raising per-run timeout 120s -> 300s so the run reaches a decision.
+[run.sh] --- cell oomd/none/many/swap=on/topo=both repeat 1/5 ---
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=2 ExecMainStatus=9 
+[run.sh] => killed=both killer=oomd ttk=67s base_tps=15.83 tps=13.80 pgscanΔ=458624 valid=1
+[run.sh] --- cell oomd/none/many/swap=on/topo=both repeat 2/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=56s base_tps=8.42 tps=7.99 pgscanΔ=352234 valid=1
+[run.sh] --- cell oomd/none/many/swap=on/topo=both repeat 3/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=49s base_tps=15.23 tps=12.11 pgscanΔ=120955 valid=1
+[run.sh] --- cell oomd/none/many/swap=on/topo=both repeat 4/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=53s base_tps=15.94 tps=6.34 pgscanΔ=165544 valid=1
+[run.sh] --- cell oomd/none/many/swap=on/topo=both repeat 5/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=50s base_tps=1.23 tps=13.41 pgscanΔ=640215 valid=1
+[run.sh] appended 5 row(s) to /opt/starving-results/modeB.csv
+[grid_lib] cell oomd,none,single,on,both — have 0, running 5 more
+[run.sh] swap=on: raising per-run timeout 120s -> 300s so the run reaches a decision.
+[run.sh] --- cell oomd/none/single/swap=on/topo=both repeat 1/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=39s base_tps=12.2 tps=6.95 pgscanΔ=287452 valid=1
+[run.sh] --- cell oomd/none/single/swap=on/topo=both repeat 2/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=32s base_tps=9.21 tps=5.28 pgscanΔ=307405 valid=1
+[run.sh] --- cell oomd/none/single/swap=on/topo=both repeat 3/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=39s base_tps=15.29 tps=8.25 pgscanΔ=47017 valid=1
+[run.sh] --- cell oomd/none/single/swap=on/topo=both repeat 4/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=39s base_tps=15.2 tps=17.19 pgscanΔ=115322 valid=1
+[run.sh] --- cell oomd/none/single/swap=on/topo=both repeat 5/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=31s base_tps=12.62 tps=2.42 pgscanΔ=140709 valid=1
+[run.sh] appended 5 row(s) to /opt/starving-results/modeB.csv
+[modeb_cells.sh] done -> /opt/starving-results/modeB.csv

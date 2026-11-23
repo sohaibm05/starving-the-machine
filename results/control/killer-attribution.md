@@ -170,6 +170,12 @@ oomd's reclaim-based choice never weighed the LLM against the attacker. The sing
 that hit the LLM (`oom_score_adj/many/on/both`, one `both` row) shows it *can* happen, but one
 run is anecdotal.
 
+**Update (Mode B, 2026-11-23): observed directly once.** In `results/control/modeB-finding.md`
+(many-hog repeat 1), system.slice crossed 78.64 % > 60 % for 20 s, and oomd's own candidate log
+lists `/system.slice/starving-llm.service` as the top candidate (pgscan 637,464) and kills it.
+So the "oomd exposes mmap" mechanism exists exactly as `oomd-util.c` describes; it fired in
+1 of 5 Mode B runs (plus the 1 grid row above), so its *rate* is not established.
+
 *Measured support* — the 41 `oomctl dump`s that survived on the VM
 (`evidence-grid_v3/oomctl/`, summarised in `xref-output.md` §3). Each dump is taken at the end
 of a repeat, *after* the kill, so avg10 is a residual; avg60/avg300 still span the attack:

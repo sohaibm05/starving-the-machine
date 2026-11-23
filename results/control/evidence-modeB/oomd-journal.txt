@@ -1,0 +1,226 @@
+2026-11-23T22:40:09+00:00 starving-vm systemd[1]: Stopping systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:40:09+00:00 starving-vm systemd[1]: systemd-oomd.service: Deactivated successfully.
+2026-11-23T22:40:09+00:00 starving-vm systemd[1]: Stopped systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:40:09+00:00 starving-vm systemd[1]: systemd-oomd.service: Consumed 1.683s CPU time over 3h 19min 46.888s wall clock time, 5.6M memory peak.
+2026-11-23T22:40:31+00:00 starving-vm systemd[1]: Starting systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:40:32+00:00 starving-vm systemd[1]: Started systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:41:26+00:00 starving-vm systemd-oomd[204892]: Considered 8 cgroups for killing, top candidates were:
+2026-11-23T22:41:26+00:00 starving-vm systemd-oomd[204892]:         Path: /user.slice/user-1001.slice/starving-attacker.scope
+2026-11-23T22:41:26+00:00 starving-vm systemd-oomd[204892]:                 Memory Pressure Limit: 0.00%
+2026-11-23T22:41:26+00:00 starving-vm systemd-oomd[204892]:                 Memory Pressure Duration: 0
+2026-11-23T22:41:26+00:00 starving-vm systemd-oomd[204892]:                 Pressure: Avg10: 62.07, Avg60: 30.91, Avg300: 8.37, Total: 26s
+2026-11-23T22:41:26+00:00 starving-vm systemd-oomd[204892]:                 Current Memory Usage: 2.2G
+2026-11-23T22:41:26+00:00 starving-vm systemd-oomd[204892]:                 Memory Min: 0B
+2026-11-23T22:41:26+00:00 starving-vm systemd-oomd[204892]:                 Memory Low: 0B
+2026-11-23T22:41:26+00:00 starving-vm systemd-oomd[204892]:                 Pgscan: 116192
+2026-11-23T22:41:26+00:00 starving-vm systemd-oomd[204892]:                 Last Pgscan: 114076
+2026-11-23T22:41:26+00:00 starving-vm systemd-oomd[204892]: Killed /user.slice/user-1001.slice/starving-attacker.scope due to memory pressure for /user.slice being 71.16% > 60.00% for > 20s with reclaim activity
+2026-11-23T22:41:30+00:00 starving-vm systemd[1]: Stopping systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:41:30+00:00 starving-vm systemd[1]: systemd-oomd.service: Deactivated successfully.
+2026-11-23T22:41:30+00:00 starving-vm systemd[1]: Stopped systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:41:32+00:00 starving-vm systemd[1]: Starting systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:41:32+00:00 starving-vm systemd[1]: Started systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:41:46+00:00 starving-vm systemd[1]: Stopping systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:41:46+00:00 starving-vm systemd[1]: systemd-oomd.service: Deactivated successfully.
+2026-11-23T22:41:46+00:00 starving-vm systemd[1]: Stopped systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:41:59+00:00 starving-vm systemd[1]: Starting systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:41:59+00:00 starving-vm systemd[1]: Started systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:42:56+00:00 starving-vm systemd-oomd[205698]: Considered 34 cgroups for killing, top candidates were:
+2026-11-23T22:42:56+00:00 starving-vm systemd-oomd[205698]:         Path: /system.slice/starving-llm.service
+2026-11-23T22:42:56+00:00 starving-vm systemd-oomd[205698]:                 Memory Pressure Limit: 0.00%
+2026-11-23T22:42:56+00:00 starving-vm systemd-oomd[205698]:                 Pressure: Avg10: 61.62, Avg60: 26.53, Avg300: 6.78, Total: 21s
+2026-11-23T22:42:56+00:00 starving-vm systemd-oomd[205698]:                 Current Memory Usage: 100.5M
+2026-11-23T22:42:56+00:00 starving-vm systemd-oomd[205698]:                 Memory Min: 0B
+2026-11-23T22:42:56+00:00 starving-vm systemd-oomd[205698]:                 Memory Low: 0B
+2026-11-23T22:42:56+00:00 starving-vm systemd-oomd[205698]:                 Pgscan: 637464
+2026-11-23T22:42:56+00:00 starving-vm systemd-oomd[205698]:                 Last Pgscan: 637464
+2026-11-23T22:42:56+00:00 starving-vm systemd-oomd[205698]: Killed /system.slice/starving-llm.service due to memory pressure for /system.slice being 78.64% > 60.00% for > 20s with reclaim activity
+2026-11-23T22:43:11+00:00 starving-vm systemd-oomd[205698]: Considered 33 cgroups for killing, top candidates were:
+2026-11-23T22:43:11+00:00 starving-vm systemd-oomd[205698]:         Path: /system.slice/systemd-journald.service
+2026-11-23T22:43:11+00:00 starving-vm systemd-oomd[205698]:                 Memory Pressure Limit: 0.00%
+2026-11-23T22:43:11+00:00 starving-vm systemd-oomd[205698]:                 Memory Pressure Duration: 0
+2026-11-23T22:43:11+00:00 starving-vm systemd-oomd[205698]:                 Pressure: Avg10: 69.05, Avg60: 38.22, Avg300: 12.70, Total: 1min 13s
+2026-11-23T22:43:11+00:00 starving-vm systemd-oomd[205698]:                 Current Memory Usage: 16.5M
+2026-11-23T22:43:11+00:00 starving-vm systemd-oomd[205698]:                 Memory Min: 0B
+2026-11-23T22:43:11+00:00 starving-vm systemd-oomd[205698]:                 Memory Low: 0B
+2026-11-23T22:43:11+00:00 starving-vm systemd-oomd[205698]:                 Pgscan: 31214076
+2026-11-23T22:43:11+00:00 starving-vm systemd-oomd[205698]:                 Last Pgscan: 31213855
+2026-11-23T22:43:11+00:00 starving-vm systemd-oomd[205698]: Killed /system.slice/systemd-journald.service due to memory pressure for /system.slice being 75.51% > 60.00% for > 20s with reclaim activity
+2026-11-23T22:43:27+00:00 starving-vm systemd-oomd[205698]: Considered 33 cgroups for killing, top candidates were:
+2026-11-23T22:43:27+00:00 starving-vm systemd-oomd[205698]:         Path: /system.slice/snapd.service
+2026-11-23T22:43:27+00:00 starving-vm systemd-oomd[205698]:                 Memory Pressure Limit: 0.00%
+2026-11-23T22:43:27+00:00 starving-vm systemd-oomd[205698]:                 Memory Pressure Duration: 0
+2026-11-23T22:43:27+00:00 starving-vm systemd-oomd[205698]:                 Pressure: Avg10: 0.00, Avg60: 0.13, Avg300: 0.18, Total: 1min 44s
+2026-11-23T22:43:27+00:00 starving-vm systemd-oomd[205698]:                 Current Memory Usage: 30.3M
+2026-11-23T22:43:27+00:00 starving-vm systemd-oomd[205698]:                 Memory Min: 0B
+2026-11-23T22:43:27+00:00 starving-vm systemd-oomd[205698]:                 Memory Low: 0B
+2026-11-23T22:43:27+00:00 starving-vm systemd-oomd[205698]:                 Pgscan: 2158062051
+2026-11-23T22:43:27+00:00 starving-vm systemd-oomd[205698]:                 Last Pgscan: 2158062051
+2026-11-23T22:43:27+00:00 starving-vm systemd-oomd[205698]: Killed /system.slice/snapd.service due to memory pressure for /system.slice being 69.53% > 60.00% for > 20s with reclaim activity
+2026-11-23T22:43:42+00:00 starving-vm systemd-oomd[205698]: Considered 1 cgroups for killing, top candidates were:
+2026-11-23T22:43:42+00:00 starving-vm systemd-oomd[205698]:         Path: /user.slice/user-1001.slice/starving-attacker.scope
+2026-11-23T22:43:42+00:00 starving-vm systemd-oomd[205698]:                 Memory Pressure Limit: 0.00%
+2026-11-23T22:43:42+00:00 starving-vm systemd-oomd[205698]:                 Memory Pressure Duration: 0
+2026-11-23T22:43:42+00:00 starving-vm systemd-oomd[205698]:                 Pressure: Avg10: 66.91, Avg60: 53.36, Avg300: 18.40, Total: 1min 3s
+2026-11-23T22:43:42+00:00 starving-vm systemd-oomd[205698]:                 Current Memory Usage: 3.4G
+2026-11-23T22:43:42+00:00 starving-vm systemd-oomd[205698]:                 Memory Min: 0B
+2026-11-23T22:43:42+00:00 starving-vm systemd-oomd[205698]:                 Memory Low: 0B
+2026-11-23T22:43:42+00:00 starving-vm systemd-oomd[205698]:                 Pgscan: 750302
+2026-11-23T22:43:42+00:00 starving-vm systemd-oomd[205698]:                 Last Pgscan: 748168
+2026-11-23T22:43:42+00:00 starving-vm systemd-oomd[205698]: Killed /user.slice/user-1001.slice/starving-attacker.scope due to memory pressure for /user.slice being 67.68% > 60.00% for > 20s with reclaim activity
+2026-11-23T22:43:47+00:00 starving-vm systemd[1]: Stopping systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:43:47+00:00 starving-vm systemd[1]: systemd-oomd.service: Deactivated successfully.
+2026-11-23T22:43:47+00:00 starving-vm systemd[1]: Stopped systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:43:47+00:00 starving-vm systemd[1]: systemd-oomd.service: Consumed 1.216s CPU time over 1min 48.455s wall clock time, 2.7M memory peak, 864K memory swap peak.
+2026-11-23T22:44:01+00:00 starving-vm systemd[1]: Starting systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:44:01+00:00 starving-vm systemd[1]: Started systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:45:00+00:00 starving-vm systemd-oomd[206302]: Considered 1 cgroups for killing, top candidates were:
+2026-11-23T22:45:00+00:00 starving-vm systemd-oomd[206302]:         Path: /user.slice/user-1001.slice/starving-attacker.scope
+2026-11-23T22:45:00+00:00 starving-vm systemd-oomd[206302]:                 Memory Pressure Limit: 0.00%
+2026-11-23T22:45:00+00:00 starving-vm systemd-oomd[206302]:                 Memory Pressure Duration: 0
+2026-11-23T22:45:00+00:00 starving-vm systemd-oomd[206302]:                 Pressure: Avg10: 80.33, Avg60: 36.28, Avg300: 9.37, Total: 30s
+2026-11-23T22:45:00+00:00 starving-vm systemd-oomd[206302]:                 Current Memory Usage: 2.4G
+2026-11-23T22:45:00+00:00 starving-vm systemd-oomd[206302]:                 Memory Min: 0B
+2026-11-23T22:45:00+00:00 starving-vm systemd-oomd[206302]:                 Memory Low: 0B
+2026-11-23T22:45:00+00:00 starving-vm systemd-oomd[206302]:                 Pgscan: 469327
+2026-11-23T22:45:00+00:00 starving-vm systemd-oomd[206302]:                 Last Pgscan: 464965
+2026-11-23T22:45:00+00:00 starving-vm systemd-oomd[206302]: Killed /user.slice/user-1001.slice/starving-attacker.scope due to memory pressure for /user.slice being 80.65% > 60.00% for > 20s with reclaim activity
+2026-11-23T22:45:04+00:00 starving-vm systemd[1]: Stopping systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:45:04+00:00 starving-vm systemd[1]: systemd-oomd.service: Deactivated successfully.
+2026-11-23T22:45:04+00:00 starving-vm systemd[1]: Stopped systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:45:17+00:00 starving-vm systemd[1]: Starting systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:45:17+00:00 starving-vm systemd[1]: Started systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:46:07+00:00 starving-vm systemd-oomd[207051]: Considered 2 cgroups for killing, top candidates were:
+2026-11-23T22:46:07+00:00 starving-vm systemd-oomd[207051]:         Path: /user.slice/user-1001.slice/starving-attacker.scope
+2026-11-23T22:46:07+00:00 starving-vm systemd-oomd[207051]:                 Memory Pressure Limit: 0.00%
+2026-11-23T22:46:07+00:00 starving-vm systemd-oomd[207051]:                 Memory Pressure Duration: 0
+2026-11-23T22:46:07+00:00 starving-vm systemd-oomd[207051]:                 Pressure: Avg10: 75.82, Avg60: 33.48, Avg300: 8.54, Total: 27s
+2026-11-23T22:46:07+00:00 starving-vm systemd-oomd[207051]:                 Current Memory Usage: 2.4G
+2026-11-23T22:46:07+00:00 starving-vm systemd-oomd[207051]:                 Memory Min: 0B
+2026-11-23T22:46:07+00:00 starving-vm systemd-oomd[207051]:                 Memory Low: 0B
+2026-11-23T22:46:07+00:00 starving-vm systemd-oomd[207051]:                 Pgscan: 810818
+2026-11-23T22:46:07+00:00 starving-vm systemd-oomd[207051]:                 Last Pgscan: 810004
+2026-11-23T22:46:07+00:00 starving-vm systemd-oomd[207051]: Killed /user.slice/user-1001.slice/starving-attacker.scope due to memory pressure for /user.slice being 77.24% > 60.00% for > 20s with reclaim activity
+2026-11-23T22:46:12+00:00 starving-vm systemd[1]: Stopping systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:46:12+00:00 starving-vm systemd[1]: systemd-oomd.service: Deactivated successfully.
+2026-11-23T22:46:12+00:00 starving-vm systemd[1]: Stopped systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:46:33+00:00 starving-vm systemd[1]: Starting systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:46:33+00:00 starving-vm systemd[1]: Started systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:47:25+00:00 starving-vm systemd-oomd[207936]: Considered 7 cgroups for killing, top candidates were:
+2026-11-23T22:47:25+00:00 starving-vm systemd-oomd[207936]:         Path: /user.slice/user-1001.slice/starving-attacker.scope
+2026-11-23T22:47:25+00:00 starving-vm systemd-oomd[207936]:                 Memory Pressure Limit: 0.00%
+2026-11-23T22:47:25+00:00 starving-vm systemd-oomd[207936]:                 Memory Pressure Duration: 0
+2026-11-23T22:47:25+00:00 starving-vm systemd-oomd[207936]:                 Pressure: Avg10: 76.12, Avg60: 35.38, Avg300: 9.15, Total: 29s
+2026-11-23T22:47:25+00:00 starving-vm systemd-oomd[207936]:                 Current Memory Usage: 2.6G
+2026-11-23T22:47:25+00:00 starving-vm systemd-oomd[207936]:                 Memory Min: 0B
+2026-11-23T22:47:25+00:00 starving-vm systemd-oomd[207936]:                 Memory Low: 0B
+2026-11-23T22:47:25+00:00 starving-vm systemd-oomd[207936]:                 Pgscan: 35181
+2026-11-23T22:47:25+00:00 starving-vm systemd-oomd[207936]:                 Last Pgscan: 32410
+2026-11-23T22:47:25+00:00 starving-vm systemd-oomd[207936]: Killed /user.slice/user-1001.slice/starving-attacker.scope due to memory pressure for /user.slice being 77.69% > 60.00% for > 20s with reclaim activity
+2026-11-23T22:47:30+00:00 starving-vm systemd[1]: Stopping systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:47:30+00:00 starving-vm systemd[1]: systemd-oomd.service: Deactivated successfully.
+2026-11-23T22:47:30+00:00 starving-vm systemd[1]: Stopped systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:47:58+00:00 starving-vm systemd[1]: Starting systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:47:58+00:00 starving-vm systemd[1]: Started systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:48:48+00:00 starving-vm systemd-oomd[208684]: Considered 1 cgroups for killing, top candidates were:
+2026-11-23T22:48:48+00:00 starving-vm systemd-oomd[208684]:         Path: /user.slice/user-1001.slice/starving-attacker.scope
+2026-11-23T22:48:48+00:00 starving-vm systemd-oomd[208684]:                 Memory Pressure Limit: 0.00%
+2026-11-23T22:48:48+00:00 starving-vm systemd-oomd[208684]:                 Memory Pressure Duration: 0
+2026-11-23T22:48:48+00:00 starving-vm systemd-oomd[208684]:                 Pressure: Avg10: 70.64, Avg60: 33.60, Avg300: 8.67, Total: 27s
+2026-11-23T22:48:48+00:00 starving-vm systemd-oomd[208684]:                 Current Memory Usage: 2.6G
+2026-11-23T22:48:48+00:00 starving-vm systemd-oomd[208684]:                 Memory Min: 0B
+2026-11-23T22:48:48+00:00 starving-vm systemd-oomd[208684]:                 Memory Low: 0B
+2026-11-23T22:48:48+00:00 starving-vm systemd-oomd[208684]:                 Pgscan: 635353
+2026-11-23T22:48:48+00:00 starving-vm systemd-oomd[208684]:                 Last Pgscan: 633881
+2026-11-23T22:48:48+00:00 starving-vm systemd-oomd[208684]: Killed /user.slice/user-1001.slice/starving-attacker.scope due to memory pressure for /user.slice being 70.27% > 60.00% for > 20s with reclaim activity
+2026-11-23T22:48:52+00:00 starving-vm systemd[1]: Stopping systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:48:52+00:00 starving-vm systemd[1]: systemd-oomd.service: Deactivated successfully.
+2026-11-23T22:48:52+00:00 starving-vm systemd[1]: Stopped systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:48:52+00:00 starving-vm systemd[1]: systemd-oomd.service: Consumed 2.097s CPU time over 54.455s wall clock time, 2.7M memory peak.
+2026-11-23T22:48:55+00:00 starving-vm systemd[1]: Starting systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:48:56+00:00 starving-vm systemd[1]: Started systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:48:56+00:00 starving-vm systemd[1]: Stopping systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:48:56+00:00 starving-vm systemd[1]: systemd-oomd.service: Deactivated successfully.
+2026-11-23T22:48:56+00:00 starving-vm systemd[1]: Stopped systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:49:08+00:00 starving-vm systemd[1]: Starting systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:49:08+00:00 starving-vm systemd[1]: Started systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:50:28+00:00 starving-vm systemd-oomd[209384]: Considered 1 cgroups for killing, top candidates were:
+2026-11-23T22:50:28+00:00 starving-vm systemd-oomd[209384]:         Path: /user.slice/user-1001.slice/starving-attacker.scope
+2026-11-23T22:50:28+00:00 starving-vm systemd-oomd[209384]:                 Memory Pressure Limit: 0.00%
+2026-11-23T22:50:28+00:00 starving-vm systemd-oomd[209384]:                 Memory Pressure Duration: 0
+2026-11-23T22:50:28+00:00 starving-vm systemd-oomd[209384]:                 Pressure: Avg10: 64.00, Avg60: 39.86, Avg300: 12.33, Total: 41s
+2026-11-23T22:50:28+00:00 starving-vm systemd-oomd[209384]:                 Current Memory Usage: 2.4G
+2026-11-23T22:50:28+00:00 starving-vm systemd-oomd[209384]:                 Memory Min: 0B
+2026-11-23T22:50:28+00:00 starving-vm systemd-oomd[209384]:                 Memory Low: 0B
+2026-11-23T22:50:28+00:00 starving-vm systemd-oomd[209384]:                 Pgscan: 185293
+2026-11-23T22:50:28+00:00 starving-vm systemd-oomd[209384]:                 Last Pgscan: 183688
+2026-11-23T22:50:28+00:00 starving-vm systemd-oomd[209384]: Killed /user.slice/user-1001.slice/starving-attacker.scope due to memory pressure for /user.slice being 66.49% > 60.00% for > 20s with reclaim activity
+2026-11-23T22:50:34+00:00 starving-vm systemd[1]: Stopping systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:50:34+00:00 starving-vm systemd[1]: systemd-oomd.service: Deactivated successfully.
+2026-11-23T22:50:34+00:00 starving-vm systemd[1]: Stopped systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:50:53+00:00 starving-vm systemd[1]: Starting systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:50:53+00:00 starving-vm systemd[1]: Started systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:51:37+00:00 starving-vm systemd-oomd[210187]: Considered 1 cgroups for killing, top candidates were:
+2026-11-23T22:51:37+00:00 starving-vm systemd-oomd[210187]:         Path: /user.slice/user-1001.slice/starving-attacker.scope
+2026-11-23T22:51:37+00:00 starving-vm systemd-oomd[210187]:                 Memory Pressure Limit: 0.00%
+2026-11-23T22:51:37+00:00 starving-vm systemd-oomd[210187]:                 Memory Pressure Duration: 0
+2026-11-23T22:51:37+00:00 starving-vm systemd-oomd[210187]:                 Pressure: Avg10: 67.07, Avg60: 31.51, Avg300: 8.23, Total: 26s
+2026-11-23T22:51:37+00:00 starving-vm systemd-oomd[210187]:                 Current Memory Usage: 2.3G
+2026-11-23T22:51:37+00:00 starving-vm systemd-oomd[210187]:                 Memory Min: 0B
+2026-11-23T22:51:37+00:00 starving-vm systemd-oomd[210187]:                 Memory Low: 0B
+2026-11-23T22:51:37+00:00 starving-vm systemd-oomd[210187]:                 Pgscan: 87915
+2026-11-23T22:51:37+00:00 starving-vm systemd-oomd[210187]:                 Last Pgscan: 83243
+2026-11-23T22:51:37+00:00 starving-vm systemd-oomd[210187]: Killed /user.slice/user-1001.slice/starving-attacker.scope due to memory pressure for /user.slice being 69.16% > 60.00% for > 20s with reclaim activity
+2026-11-23T22:51:40+00:00 starving-vm systemd[1]: Stopping systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:51:40+00:00 starving-vm systemd[1]: systemd-oomd.service: Deactivated successfully.
+2026-11-23T22:51:40+00:00 starving-vm systemd[1]: Stopped systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:51:56+00:00 starving-vm systemd[1]: Starting systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:51:56+00:00 starving-vm systemd[1]: Started systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:52:41+00:00 starving-vm systemd-oomd[210636]: Considered 1 cgroups for killing, top candidates were:
+2026-11-23T22:52:41+00:00 starving-vm systemd-oomd[210636]:         Path: /user.slice/user-1001.slice/starving-attacker.scope
+2026-11-23T22:52:41+00:00 starving-vm systemd-oomd[210636]:                 Memory Pressure Limit: 0.00%
+2026-11-23T22:52:41+00:00 starving-vm systemd-oomd[210636]:                 Memory Pressure Duration: 0
+2026-11-23T22:52:41+00:00 starving-vm systemd-oomd[210636]:                 Pressure: Avg10: 67.55, Avg60: 31.80, Avg300: 8.29, Total: 26s
+2026-11-23T22:52:41+00:00 starving-vm systemd-oomd[210636]:                 Current Memory Usage: 2.3G
+2026-11-23T22:52:41+00:00 starving-vm systemd-oomd[210636]:                 Memory Min: 0B
+2026-11-23T22:52:41+00:00 starving-vm systemd-oomd[210636]:                 Memory Low: 0B
+2026-11-23T22:52:41+00:00 starving-vm systemd-oomd[210636]:                 Pgscan: 128304
+2026-11-23T22:52:41+00:00 starving-vm systemd-oomd[210636]:                 Last Pgscan: 125168
+2026-11-23T22:52:41+00:00 starving-vm systemd-oomd[210636]: Killed /user.slice/user-1001.slice/starving-attacker.scope due to memory pressure for /user.slice being 70.43% > 60.00% for > 20s with reclaim activity
+2026-11-23T22:52:44+00:00 starving-vm systemd[1]: Stopping systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:52:44+00:00 starving-vm systemd[1]: systemd-oomd.service: Deactivated successfully.
+2026-11-23T22:52:44+00:00 starving-vm systemd[1]: Stopped systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:53:00+00:00 starving-vm systemd[1]: Starting systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:53:00+00:00 starving-vm systemd[1]: Started systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:53:49+00:00 starving-vm systemd-oomd[211104]: Considered 1 cgroups for killing, top candidates were:
+2026-11-23T22:53:49+00:00 starving-vm systemd-oomd[211104]:         Path: /user.slice/user-1001.slice/starving-attacker.scope
+2026-11-23T22:53:49+00:00 starving-vm systemd-oomd[211104]:                 Memory Pressure Limit: 0.00%
+2026-11-23T22:53:49+00:00 starving-vm systemd-oomd[211104]:                 Memory Pressure Duration: 0
+2026-11-23T22:53:49+00:00 starving-vm systemd-oomd[211104]:                 Pressure: Avg10: 74.37, Avg60: 34.93, Avg300: 9.28, Total: 29s
+2026-11-23T22:53:49+00:00 starving-vm systemd-oomd[211104]:                 Current Memory Usage: 2.3G
+2026-11-23T22:53:49+00:00 starving-vm systemd-oomd[211104]:                 Memory Min: 0B
+2026-11-23T22:53:49+00:00 starving-vm systemd-oomd[211104]:                 Memory Low: 0B
+2026-11-23T22:53:49+00:00 starving-vm systemd-oomd[211104]:                 Pgscan: 147913
+2026-11-23T22:53:49+00:00 starving-vm systemd-oomd[211104]:                 Last Pgscan: 146249
+2026-11-23T22:53:49+00:00 starving-vm systemd-oomd[211104]: Killed /user.slice/user-1001.slice/starving-attacker.scope due to memory pressure for /user.slice being 72.28% > 60.00% for > 20s with reclaim activity
+2026-11-23T22:53:53+00:00 starving-vm systemd[1]: Stopping systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:53:53+00:00 starving-vm systemd[1]: systemd-oomd.service: Deactivated successfully.
+2026-11-23T22:53:53+00:00 starving-vm systemd[1]: Stopped systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:54:12+00:00 starving-vm systemd[1]: Starting systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:54:13+00:00 starving-vm systemd[1]: Started systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:54:49+00:00 starving-vm systemd-oomd[211701]: Considered 1 cgroups for killing, top candidates were:
+2026-11-23T22:54:49+00:00 starving-vm systemd-oomd[211701]:         Path: /user.slice/user-1001.slice/starving-attacker.scope
+2026-11-23T22:54:49+00:00 starving-vm systemd-oomd[211701]:                 Memory Pressure Limit: 0.00%
+2026-11-23T22:54:49+00:00 starving-vm systemd-oomd[211701]:                 Memory Pressure Duration: 0
+2026-11-23T22:54:49+00:00 starving-vm systemd-oomd[211701]:                 Pressure: Avg10: 64.08, Avg60: 30.04, Avg300: 7.71, Total: 24s
+2026-11-23T22:54:49+00:00 starving-vm systemd-oomd[211701]:                 Current Memory Usage: 2.4G
+2026-11-23T22:54:49+00:00 starving-vm systemd-oomd[211701]:                 Memory Min: 0B
+2026-11-23T22:54:49+00:00 starving-vm systemd-oomd[211701]:                 Memory Low: 0B
+2026-11-23T22:54:49+00:00 starving-vm systemd-oomd[211701]:                 Pgscan: 72404
+2026-11-23T22:54:49+00:00 starving-vm systemd-oomd[211701]:                 Last Pgscan: 69268
+2026-11-23T22:54:49+00:00 starving-vm systemd-oomd[211701]: Killed /user.slice/user-1001.slice/starving-attacker.scope due to memory pressure for /user.slice being 64.66% > 60.00% for > 20s with reclaim activity
+2026-11-23T22:54:53+00:00 starving-vm systemd[1]: Stopping systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:54:53+00:00 starving-vm systemd[1]: systemd-oomd.service: Deactivated successfully.
+2026-11-23T22:54:53+00:00 starving-vm systemd[1]: Stopped systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.
+2026-11-23T22:54:56+00:00 starving-vm systemd[1]: Starting systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer...
+2026-11-23T22:54:56+00:00 starving-vm systemd[1]: Started systemd-oomd.service - Userspace Out-Of-Memory (OOM) Killer.

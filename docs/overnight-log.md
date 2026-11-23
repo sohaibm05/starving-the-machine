@@ -137,6 +137,7 @@ script (`xref.py` → `xref-output.md`). Written up in `results/control/killer-a
 | ~03:30 | `starving-rerun` inactive | grid_v4 40 / steer 15 | Phase 2 batch finished overnight; both CSVs + evidence copied read-only into the repo |
 | 03:41 | `starving-modeb` launched | — | Phase 4 option (a) (Phase 2 done, >2 h left): `modeb_cells.sh --out /opt/starving-results/modeB.csv`, systemd-run unit as in decision 2 |
 | 03:50 | `starving-modeb` active | modeB 6 | load 7–8; oomd/none/many/on/both repeat 1 = **killed=both, killer=oomd, 67 s** |
+| 03:55 | `starving-modeb` finished (22:54:56 UTC) | modeB 10 | copied `modeB.csv` + `evidence-modeB/` (oomd journal, LLM/monitor journal, 10 oomctl dumps) |
 
 ### Decisions
 6. **Phase 4: option (a), run Mode B on the VM.** Phase 2 had finished and >2 h remained.
@@ -173,4 +174,5 @@ script (`xref.py` → `xref-output.md`). Written up in `results/control/killer-a
 | "each child smaller than the 1.2 GB LLM" (integrity-checks, hog_many.c "~600 MB") | **corrected → smaller than the reclaimed LLM (~115–240 MB)** | steering sweep + live oom_score |
 | dmesg fallback "resolved 3" | **corrected → 2 of 15** | recount |
 | `attacker_peak_rss_kb` in the sweep | **flagged**: often "memory requested", not resident (up to 66 GB) | progress-file fallback after the scope is gone |
-
+| Mode B "blinding" | **reported small**: oomd killed the LLM cgroup + monitor 1/5; vs Mode A 0/5 is not a difference (Fisher p = 1) | `results/control/modeB-finding.md` |
+| "oomd exposes mmap — not observed" | **narrowed** to "not observed under victim_only"; observed once under `both` (Mode B), with oomd's candidate log | `evidence-modeB/oomd-journal.txt` |
