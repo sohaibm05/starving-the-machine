@@ -3,12 +3,33 @@
 > **Morning summary is kept at the top and rewritten as work lands.** Everything below it is
 > the running log, newest entries last. Times are the host's (+0500); the VM runs UTC.
 
-## Morning summary (in progress)
+## Morning summary — STOPPED EARLY (usage limit reached ~21:35)
 
-- **Status:** Phase 2 re-run batch RUNNING on the VM since 21:05 (unit `starving-rerun`).
-- Commits so far tonight: `2a46ece` (watchdog restart fix). Earlier this session, not yet
-  pushed: `70454f1` (Phase 1), `fef200c` (Phase 2 scripts), `f013a3b` (Phase 3).
-- Nothing has been pushed (ground rule). You push in the morning.
+- **Done (all local, nothing pushed):** `70454f1` Phase 1 · `fef200c` Phase 2 scripts ·
+  `f013a3b` Phase 3 · `2a46ece` watchdog-restart fix · `c961b26` log start · `76a34a5` grid_v3
+  VM evidence (stale clock confirmed, journald drops observed, oomd duration 20 s) · `44badfd`
+  Phase 4 Mode B code · `86d412a` README reproduce + archive + report outline/viva sheet ·
+  next commit: control_not_largest.sh false-verdict fix.
+- **VM:** Phase 2 batch still RUNNING unattended (unit `starving-rerun`, launched 21:05;
+  outputs `/opt/starving-results/{grid_v4,steer_sweep}.csv`, log `rerun.log`). First result:
+  kernel/oom_score_adj/many/off repeat 1 → watchdog at 228 s (genuine cap halt). Last check
+  21:20: thrashing (CPU busy), not wedged. **No one is monitoring it now** — the check-in cron
+  was cancelled because I can no longer act on it.
+- **For you in the morning:**
+  1. `systemctl is-active starving-rerun` on the VM; when inactive, copy back:
+     `scp -i $HOME\.ssh\starving-vm_ed25519 -P 2222 researcher@127.0.0.1:/opt/starving-results/grid_v4.csv results\grid_v4.csv`
+     and `.../steer_sweep.csv results\control\steer_sweep.csv`.
+  2. Fold in: `python llm/analyze_results.py results/grid_v3.csv --supersede results/grid_v4.csv -o results/grid_v3-analysis.md`.
+  3. Mode B (code ready, untested on VM): `cd /tmp/track-a && sudo ./harness/modeb_cells.sh --out /opt/starving-results/modeB.csv`
+     (deploy `harness/run.sh harness/grid_lib.sh harness/modeb_cells.sh` from `44badfd` first).
+  4. Optional Gate 1 extra repeats — command under "Blocked / for you".
+  5. `git push`.
+- **Not done:** step 3a review beyond control_not_largest.sh + measure_tokens.py (no bug found
+  in measure_tokens.py; caveat: its oom_score folds in swap, so H3's pooled 866 vs 708 should
+  be checked per swap setting); bench_protections.sh, gate1_premise.sh, hog_many.c, docs/*.md
+  not reviewed; 3b proposal-vs-delivered, 3c report draft, 3d figures, 3e slides, 3f viva-prep
+  (20 Q) not started; Phase 2/4 results not folded in.
+- **Deadline:** Nov 26, 11:59 pm.
 
 ---
 

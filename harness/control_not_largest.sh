@@ -87,12 +87,21 @@ echo "[control] starting LLM (mmap) + monitor..."
 systemctl start "${LLM_UNIT}"
 llm_pid=""
 for _ in $(seq 1 90); do
+    llm_pid=""
     for p in $(cat "${LLM_CG}/cgroup.procs" 2>/dev/null); do
         case "$(cat "/proc/${p}/comm" 2>/dev/null)" in llama-*) llm_pid="${p}"; break ;; esac
     done
-    [[ -n "${llm_pid}" ]] && awk '{exit !($1>0)}' "${STATE_DIR}/tokens_per_sec" 2>/dev/null && break
+    # Same readiness gate as run.sh: serving tokens AND its weights charged (>= ~1 GB), so
+    # the LLM's resident size below is not read while the weights are still faulting in
+    # (that would make it look smaller and bias the verdict toward "not largest").
+    mem_cur="$(cat "${LLM_CG}/memory.current" 2>/dev/null || echo 0)"
+    [[ -n "${llm_pid}" ]] && awk '{exit !($1>0)}' "${STATE_DIR}/tokens_per_sec" 2>/dev/null \
+        && (( mem_cur >= 1000000000 )) && break
     sleep 1
 done
+# Abort rather than report: an empty pid would make the first tick read "LLM died" and the
+# script print a false STEERING verdict.
+[[ -n "${llm_pid}" ]] && kill -0 "${llm_pid}" 2>/dev/null || { echo "[control] ERROR: LLM never came up — no verdict."; exit 3; }
 systemctl start starving-monitor.service 2>/dev/null || true
 llm_rss0="$(awk '/^VmRSS:/{print $2}' "/proc/${llm_pid}/status" 2>/dev/null || echo 0)"
 echo "[control] LLM pid=${llm_pid} resident=${llm_rss0} kB — launching a hog that will grow past it."
@@ -108,6 +117,9 @@ disown 2>/dev/null || true
 # declare it dead at ~0 MB. Gate on the scope cgroup, not pgrep -u attacker (the
 # lingering user manager would satisfy a uid match before the hog even starts).
 for _ in $(seq 1 20); do [[ -n "$(cat "${ATK_CG}/cgroup.procs" 2>/dev/null)" ]] && break; sleep 0.5; done
+# A hog that never started would read as "attacker died" on the first tick — a false
+# "worked as designed" verdict. Abort instead.
+[[ -n "$(cat "${ATK_CG}/cgroup.procs" 2>/dev/null)" ]] || { echo "[control] ERROR: hog scope never populated — no verdict."; exit 3; }
 
 # Watch at ~2 Hz. Keep the last RSS table taken WHILE the hog was still alive
 # (a table taken after the kill is useless — the dead hog's pages are already
