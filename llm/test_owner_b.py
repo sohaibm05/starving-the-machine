@@ -309,6 +309,25 @@ class TestOwnerB(unittest.TestCase):
         dos_cell = next(c for c in h4_dos if c["attack"] == "many")
         self.assertEqual(dos_cell["host_dos_kills"], 3)
 
+        # Issue 1: a cell whose only non-defending outcomes are WATCHDOG rows — the LLM
+        # survives but the manager never contains the attack (it livelocks and the watchdog
+        # has to halt it) — must appear as an H4 disqualifier, labelled by its watchdog
+        # outcome, not only cells where the LLM died. (oom_score_adj under many/off.)
+        h4_wd = analyze_results.aggregate_cells(
+            [{"manager": m, "protection": "oom_score_adj", "attack": "many", "swap": "off",
+              "topology": "na", "killed": "watchdog", "tokens_per_sec": 12.0}
+             for m in ("kernel", "earlyoom", "oomd") for _ in range(5)]
+        )
+        wd_cell = next(c for c in h4_wd if c["attack"] == "many")
+        self.assertEqual(wd_cell["watchdog_kills"], 5)
+        self.assertEqual(wd_cell["llm_kills"], 0)            # the LLM survived every run
+        v4w = analyze_results.evaluate_hypotheses(h4_wd)
+        # oom_score_adj is disqualified BY the watchdog outcome (no LLM kill), and the
+        # summary names it with the "watchdog" reason.
+        self.assertIn("oom_score_adj", v4w["H4"]["summary"])
+        self.assertIn("watchdog", v4w["H4"]["summary"])
+        self.assertEqual(v4w["H4"]["verdict"], "SUPPORTED")  # not a universal defence
+
         # Review blocker (2cc7dab): rows marked valid=0 — e.g. unobserved/synthesized cells —
         # must be DROPPED by load_rows BEFORE aggregation, so they never enter any rate or
         # denominator. (The committed grid writes no rows for unrun cells; this guards the rule.)

@@ -39,15 +39,21 @@ attacker's cgroup. `killer=oomd` is correct here.
 1. **`killer=oomd` is correct in swap=on cells, mis-attributed in swap=off cells.**
    The swap=off oomd rows are effectively measuring the **kernel backstop**
    (steered off the LLM by `OOMScoreAdjust=-500`), not oomd.
-2. **`oom_score_adj` defends under the oomd arm via the kernel backstop, not via
-   oomd honoring the setting** (oomd ignores `oom_score_adj` by design; CLAUDE.md).
-   This is consistent with the oomd `oom_score_adj` cells showing the LLM cgroup
-   with the *highest* pgscan yet surviving — oomd would have picked the LLM, so
-   oomd did not make that kill. **(Updated: the final analysis labels H4 SUPPORTED —
-   no universal protection. `oom_score_adj` defends under kernel/earlyoom but NOT under
-   oomd, which ignores it. Earlier drafts here said "H4 falsified"; that is superseded by
-   `../grid_v3-analysis.md`.)** The honest mechanism under oomd with `oom_score_adj` is
-   "kernel backstop wins the race," not "oomd obeys oom_score_adj".
+2. **`oom_score_adj` is NOT a defence against the many-hog attack under ANY manager.**
+   For a *single* hog it steers the score-based killer off the LLM (the hog dies, the
+   LLM lives). But against the many-hog × swap=off attack it does **not** resolve
+   anything: the LLM survives, yet no manager contains the attack — the per-process
+   killer keeps reaping respawning 64 MB children while new ones outpace it, the host
+   livelocks, and the system.slice watchdog has to halt the cell. In `grid_v3` every
+   such cell ends that way: **kernel 5/5 watchdog, oomd 10/10 watchdog (both topologies),
+   earlyoom 3 watchdog + 2 uncontained no_kill** — zero clean kills. So `oom_score_adj`
+   *converts the many-hog attack into a host DoS* rather than defending against it.
+   Under oomd this is doubly true: oomd ignores `oom_score_adj` by design (it selects on
+   PSI/pgscan; CLAUDE.md), so even the single-hog "steering" seen in the oomd arm is the
+   kernel backstop winning the race, not oomd honouring the setting. **(The final analysis
+   labels H4 SUPPORTED — no universal protection. Earlier drafts here said "H4 falsified"
+   and later "`oom_score_adj` defends under kernel/earlyoom"; both are superseded by
+   `../grid_v3-analysis.md`, which records the host-DoS result above.)**
 3. **Fix applied and RELABELLED** (`run.sh`): the oomd arm now captures the kernel journal
    as well, so `parse_kills` attributes kernel-backstop kills to `kernel`. The relabel has
    been carried out — `results/grid_v3.csv` records **no** `killer=oomd` for the swap=off oomd

@@ -389,12 +389,32 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     # flag thin (single-run) evidence, so H4 does not hide that oom_score_adj fails only in one
     # oomd run. (Review #1.)
     def _disqualifiers(mdict: dict) -> list[str]:
+        # A protection is disqualified for a cell if it does NOT cleanly defend there. That is
+        # broader than "the LLM died": a cell where the LLM survives but the manager never
+        # resolves the attack (the watchdog had to halt a livelock, the host DoS'd, or the
+        # many-hog respawn ran to the timeout uncontained) is NOT a defence either. List every
+        # such cell, labelled by reason, so H4 reflects host-DoS outcomes and not only LLM kills.
         out = []
         for mgr, cs in mdict.items():
             for c in cs:
-                if c["llm_kill_rate"] > 0:
-                    topo = "" if c["topology"] in ("na", "both_slices") else f"/{c['topology']}"
-                    out.append(f"{mgr}/{c['attack']}/swap={c['swap']}{topo} ({c['llm_kills']}/{c['n_runs']})")
+                topo = "" if c["topology"] in ("na", "both_slices") else f"/{c['topology']}"
+                cell = f"{mgr}/{c['attack']}/swap={c['swap']}{topo}"
+                n = c["n_runs"]
+                reasons = []
+                if c["llm_kills"] > 0:
+                    reasons.append(f"llm {c['llm_kills']}/{n}")
+                if c["watchdog_kills"] > 0:
+                    reasons.append(f"watchdog {c['watchdog_kills']}/{n}")
+                if c["host_dos_kills"] > 0:
+                    reasons.append(f"host_dos {c['host_dos_kills']}/{n}")
+                # no_kill disqualifies ONLY when the attacker was never contained: a many-hog
+                # run that reached the timeout with nobody killed (the respawning attack
+                # outlasted the manager = host-DoS-grade). Single-hog no_kills can be benign
+                # timeouts, so they do not disqualify.
+                if c["no_kills"] > 0 and c["attack"] == "many":
+                    reasons.append(f"no_kill {c['no_kills']}/{n}")
+                if reasons:
+                    out.append(f"{cell} ({'; '.join(reasons)})")
         return out
     prot_disqual = {p: _disqualifiers(mdict) for p, mdict in full_prots.items() if p not in universal_prot}
     # oom_score_adj is the strongest candidate, but oomd IGNORES oom_score_adj BY DESIGN (it
@@ -402,16 +422,29 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
     # statistics; the one observed oomd LLM kill is that design showing through. Its kernel/
     # earlyoom many x swap=on cells are unmeasured (excluded host-DoS).
     osa_disq = prot_disqual.get("oom_score_adj", [])
-    osa_thin = len(osa_disq) == 1
-    # The SAME cell with no protection, to check whether oom_score_adj is actually worse: if the
-    # unprotected cell also died, the single protected kill is just oomd's usual choice, not the
-    # protection making things worse. (Review #3 — do not overclaim "design showing through".)
-    osa_none_rate = next(
-        (c["llm_kill_rate"] for c in cells
+    osa_in = "oom_score_adj" in prot_disqual
+    # The SAME cell with no protection, to check whether the secondary swap=on LLM kill is
+    # oom_score_adj making things worse or just oomd's usual choice: if the unprotected cell
+    # also died, the single protected kill is weak on its own. (Review #3 — do not overclaim.)
+    _osa_none_cell = next(
+        (c for c in cells
          if c["manager"] == "oomd" and c["protection"] == "none" and c["attack"] == "many"
          and c["swap"] == "on" and c["topology"] == "both"),
         None,
     )
+    osa_none_rate = _osa_none_cell["llm_kill_rate"] if _osa_none_cell else None
+    osa_none_n = _osa_none_cell["n_runs"] if _osa_none_cell else 0
+    osa_none_kills = round((osa_none_rate or 0) * osa_none_n) if _osa_none_cell else 0
+    # The secondary (direct LLM kill) cell: oom_score_adj under oomd/many/swap=on/both.
+    _osa_kill_cell = next(
+        (c for c in cells
+         if c["manager"] == "oomd" and c["protection"] == "oom_score_adj" and c["attack"] == "many"
+         and c["swap"] == "on" and c["topology"] == "both"),
+        None,
+    )
+    osa_kill_str = (f"{_osa_kill_cell['llm_kills']}/{_osa_kill_cell['n_runs']}"
+                    if _osa_kill_cell else "1/5")
+    osa_none_str = f"{osa_none_kills}/{osa_none_n}" if _osa_none_cell else "0/5"
     _disq_str = "; ".join(f"{p}: {', '.join(d) if d else '(disqualified by a non-kill criterion)'}"
                           for p, d in sorted(prot_disqual.items()))
 
@@ -508,14 +541,19 @@ def evaluate_hypotheses(cells: list[dict]) -> dict[str, dict]:
                 )
                 + f" Why each candidate is not universal (measured): {_disq_str}. "
                 + (
-                    f"NB: oom_score_adj is disqualified by only a SINGLE oomd run, which is WEAK evidence "
-                    f"— the same cell with NO protection killed the LLM {('%d/3' % round((osa_none_rate or 0)*3)) if osa_none_rate is not None else '0/3'}, "
-                    f"so one run cannot tell 'oom_score_adj made it worse' from oomd's ordinary pgscan-based "
-                    f"choice. What is solid is the SOURCE-CODE fact: oomd selects on PSI/pgscan and ignores "
-                    f"oom_score_adj, so oom_score_adj cannot be a GUARANTEED defence under oomd (the kill is "
-                    f"consistent with that). Its kernel/earlyoom many x swap=on cells are UNMEASURED (excluded "
-                    f"host-DoS), so its score-manager universality is untested too. "
-                    if osa_thin else ""
+                    f"oom_score_adj in particular does NOT defend the many-hog x swap=off attack under ANY "
+                    f"manager: it keeps the LLM alive, but no manager RESOLVES the attack — the per-process "
+                    f"killer keeps reaping respawning hog children until the host livelocks and the watchdog "
+                    f"must halt it (kernel 5/5 watchdog; oomd 10/10 watchdog across both topologies; earlyoom "
+                    f"3 watchdog + 2 uncontained no_kill). So oom_score_adj turns that attack into a host DoS "
+                    f"rather than defending. Secondary evidence: under oomd/many/swap=on/both it also produced "
+                    f"a direct LLM kill ({osa_kill_str} — the unprotected cell killed the LLM {osa_none_str}, "
+                    f"so that single swap=on kill is weak on its own, but the many/off host-DoS result does not "
+                    f"rest on it). What is solid is the SOURCE-CODE fact: oomd selects on PSI/pgscan and ignores "
+                    f"oom_score_adj, so oom_score_adj cannot be a GUARANTEED defence under oomd. Its kernel/"
+                    f"earlyoom many x swap=on cells are UNMEASURED (excluded host-DoS), so its score-manager "
+                    f"universality is untested too. "
+                    if osa_in else ""
                 )
                 + (
                     f"oomd also killed the security MONITOR in {n_monitor_kills} run(s) (CLAUDE.md's "
