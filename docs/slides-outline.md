@@ -24,27 +24,10 @@ explanation of `killer=unknown`; the retracted "stale watchdog clock" and how we
 
 ## Demo plan (~4 min, slide 6 → 7)
 
-Base it on `sohaibs-journal/demo-script.md`, with these **corrections**. As written, three of
-its commands would fail or mislead on camera:
-
-1. **Beat 3 (the money shot)** works as written:
-   `sudo ./harness/run.sh --manager kernel --protection none --attack many --swap off --repeats 1 --out /tmp/demo.csv`
-   Expected: `killed=llm`, killer `kernel` or `unknown`. If `unknown`, show the kill in
-   `sudo dmesg | grep -i "killed process"` *during* the run, since the ring buffer overwrites it
-   within seconds. Setting `vm.oom_dump_tasks=0` before the demo keeps the line, but it is a
-   system setting: record it if you use it.
-2. **Beat 4:** `control_not_largest.sh` takes only `--timeout` and `--out-dir`. The script's
-   `--manager kernel --attack many` flags exit with "unknown option". It also shows the
-   *opposite* case (one big hog dies, the LLM lives). Use it as "the killer is honest", then
-   contrast with Beat 3: `sudo ./harness/control_not_largest.sh`.
-3. **Beat 5 "inversion":** `--manager oomd --protection mlock --attack single --swap off` does
-   **not** show oomd sparing the LLM because of mlock. A single hog dies under every
-   protection, and with swap off the oomd arm is the kernel backstop. Better pair:
-   `--manager kernel --protection mlock --attack many --swap off` (LLM dies, mlock doesn't
-   help) vs `--manager kernel --protection oom_score_adj --attack many --swap off` (LLM
-   survives, the attack goes on — the watchdog ends it after 180 s; say so).
-4. `parse_kills.py` needs `--input FILE` (a `journalctl -k -o json` dump). `run.sh` already
-   prints the attributed killer, so you can skip it on camera.
+Follow `sohaibs-journal/demo-script.md` (commands corrected 2026-11-24). Beat 3 is the money
+shot: `sudo ./harness/run.sh --manager kernel --protection none --attack many --swap off --repeats 1 --out /tmp/demo.csv`.
+Keep `sudo dmesg -w | grep -i "killed process"` on screen, because the kernel log buffer can
+overwrite the LLM's kill line within seconds.
 
 **Fallback if a kill won't land live:** play the recorded run, and show the matching row
 in `results/grid_v3.csv` plus the evidence file.
