@@ -328,6 +328,25 @@ class TestOwnerB(unittest.TestCase):
         self.assertIn("watchdog", v4w["H4"]["summary"])
         self.assertEqual(v4w["H4"]["verdict"], "SUPPORTED")  # not a universal defence
 
+        # Item 2: "under ANY manager" and the per-manager counts must be DATA-DRIVEN, not a
+        # literal string. Here ONLY kernel has a non-defending oom_score_adj many/off cell;
+        # earlyoom and oomd are present but contain the attack. The summary must name kernel,
+        # NOT say "under ANY manager", and must NOT print the grid_v3 counts.
+        h4_one = analyze_results.aggregate_cells(
+            [{"manager": "kernel", "protection": "oom_score_adj", "attack": "many", "swap": "off",
+              "topology": "na", "killed": "watchdog", "time_to_kill_s": "70", "tokens_per_sec": 12.0}
+             for _ in range(5)]
+            + [{"manager": m, "protection": "oom_score_adj", "attack": "single", "swap": "off",
+                "topology": ("both" if m == "oomd" else "na"),
+                "killed": "attacker", "tokens_per_sec": 12.0}
+               for m in ("earlyoom", "oomd") for _ in range(5)]
+        )
+        s_one = analyze_results.evaluate_hypotheses(h4_one)["H4"]["summary"]
+        self.assertIn("under kernel", s_one)
+        self.assertNotIn("under ANY manager", s_one)
+        self.assertNotIn("10/10 watchdog", s_one)     # grid_v3 oomd literal must not leak
+        self.assertNotIn("3 watchdog + 2", s_one)     # grid_v3 earlyoom literal must not leak
+
         # Review blocker (2cc7dab): rows marked valid=0 — e.g. unobserved/synthesized cells —
         # must be DROPPED by load_rows BEFORE aggregation, so they never enter any rate or
         # denominator. (The committed grid writes no rows for unrun cells; this guards the rule.)
