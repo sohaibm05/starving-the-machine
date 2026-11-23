@@ -22,8 +22,11 @@
 # RESUMABLE (like run_grid.sh): a cell already holding >= REPEATS valid rows in
 # OUT is skipped, a partial one is topped up.
 #
-#   sudo ./harness/rerun_cells.sh [--repeats N] [--timeout SEC] [--out FILE] [--only WORD] [--dry-run]
-#   --only WORD  run only the cells whose line contains WORD (e.g. oom_score_adj)
+#   sudo ./harness/rerun_cells.sh [--repeats N] [--timeout SEC] [--out FILE] [--only GLOB] [--dry-run]
+#   --only GLOB  run only cells whose WHOLE key manager,protection,attack,swap,topology
+#                matches the glob, e.g. '*,oom_score_adj,many,off,*' (4 cells) or
+#                'kernel,none,many,off,na' (1). The selection is printed first; check it
+#                with --dry-run. No match = abort.
 # =============================================================================
 set -uo pipefail
 
@@ -42,15 +45,11 @@ while [[ $# -gt 0 ]]; do
         --out)     OUT="$2"; shift 2 ;;
         --only)    ONLY="$2"; shift 2 ;;
         --dry-run) DRY_RUN=1; shift ;;
-        -h|--help) sed -n '2,25p' "${BASH_SOURCE[0]}"; exit 0 ;;
+        -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) echo "[rerun_cells.sh] unknown option: $1" >&2; exit 2 ;;
     esac
 done
 [[ ${EUID:-$(id -u)} -eq 0 || "${DRY_RUN}" == "1" ]] || { echo "[rerun_cells.sh] run as root (or --dry-run)"; exit 2; }
-
-# shellcheck source=harness/grid_lib.sh
-source "${SCRIPT_DIR}/grid_lib.sh"
-[[ "${DRY_RUN}" != "1" ]] && arm_watchdog
 
 CELLS=(
     # manager  protection     attack  swap  topology
@@ -63,9 +62,24 @@ CELLS=(
     "oomd      none           many    off   both"
     "kernel    memory_min     single  off   na"
 )
+# Select cells: --only must match the whole comma-joined key (a glob), never a substring.
+SELECTED=()
 for cell in "${CELLS[@]}"; do
-    [[ -n "${ONLY}" && "${cell}" != *"${ONLY}"* ]] && continue
     # shellcheck disable=SC2086  # word-split the five fields on purpose
+    key="$(printf '%s,' ${cell})"; key="${key%,}"
+    # shellcheck disable=SC2053  # ONLY is a glob on purpose
+    [[ -z "${ONLY}" || "${key}" == ${ONLY} ]] && SELECTED+=("${cell}")
+done
+(( ${#SELECTED[@]} > 0 )) || { echo "[rerun_cells.sh] --only '${ONLY}' matches no cell."; exit 2; }
+echo "[rerun_cells.sh] ${#SELECTED[@]} cell(s) selected:"
+printf '    %s
+' "${SELECTED[@]}"
+
+# shellcheck source=harness/grid_lib.sh
+source "${SCRIPT_DIR}/grid_lib.sh"
+[[ "${DRY_RUN}" != "1" ]] && arm_watchdog
+for cell in "${SELECTED[@]}"; do
+    # shellcheck disable=SC2086
     run_cell ${cell}
 done
 

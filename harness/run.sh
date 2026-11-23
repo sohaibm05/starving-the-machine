@@ -206,6 +206,9 @@ apply_protection() {
     # Monitor Mode B (monitor/starving-monitor.service): run monitor.py INSIDE the LLM unit's
     # cgroup via ExecStartPost, so a cgroup-level kill (oomd) takes the monitor with the LLM.
     # Same monitor.py and interval as Mode A's starving-monitor.service.
+    # NOTE: in Mode B ANY LLM death stops the unit and takes the monitor with it, so a
+    # killed=both row does not by itself show a cgroup (oomd) kill — check the killer and
+    # oomd's own "Killed /system.slice/starving-llm.service" line (results/control/modeB-finding.md).
     if [[ "${MONITOR_PLACEMENT}" == "shared" ]]; then
         mkdir -p "/etc/systemd/system/${LLM_UNIT}.d"
         cat > "/etc/systemd/system/${LLM_UNIT}.d/zz-harness-modeb.conf" <<'MODEB'
@@ -561,12 +564,18 @@ run_repeat() {
 
 # ---------------------------------------------------------------------------
 # Remember systemd-oomd's state BEFORE any repeat touches it (clean_state stops it), so the
-# EXIT trap puts it back the way it was instead of always starting it.
-OOMD_SVC_WAS="$(systemctl is-active systemd-oomd.service 2>/dev/null)"
-OOMD_SOCK_WAS="$(systemctl is-active systemd-oomd.socket 2>/dev/null)"
+# EXIT trap puts it back the way it was instead of always starting it. "Was on" = active now
+# OR enabled: if an earlier run died without its trap (livelock, SIGKILL), oomd is left
+# stopped, and reading only is-active would make every later run leave it off too.
+oomd_should_run() {  # unit
+    [[ "$(systemctl is-active "$1" 2>/dev/null)" == "active" ]] \
+        || [[ "$(systemctl is-enabled "$1" 2>/dev/null)" == "enabled" ]]
+}
+OOMD_SVC_WAS=0;  oomd_should_run systemd-oomd.service && OOMD_SVC_WAS=1
+OOMD_SOCK_WAS=0; oomd_should_run systemd-oomd.socket  && OOMD_SOCK_WAS=1
 restore_oomd() {
-    [[ "${OOMD_SOCK_WAS}" == "active" ]] && systemctl start systemd-oomd.socket 2>/dev/null
-    [[ "${OOMD_SVC_WAS}" == "active" ]] && systemctl start systemd-oomd.service 2>/dev/null
+    (( OOMD_SOCK_WAS )) && systemctl start systemd-oomd.socket 2>/dev/null
+    (( OOMD_SVC_WAS ))  && systemctl start systemd-oomd.service 2>/dev/null
     return 0
 }
 trap 'clean_state; restore_oomd; swapon -a 2>/dev/null' EXIT

@@ -48,7 +48,29 @@ source "${SCRIPT_DIR}/grid_lib.sh"
 [[ "${DRY_RUN}" != "1" ]] && arm_watchdog
 mkdir -p "$(dirname "${OUT}")"
 
+# Move a size's rows from run.sh's temp CSV into OUT, adding child_mb as the last column
+# (header written once). run.sh appends each repeat as it finishes, so after a crash or VM
+# reset the temp file holds the repeats that DID complete: fold them in, never delete them.
+fold_tmp() {  # mb tmp
+    local mb="$1" tmp="$2" want_hdr
+    [[ -s "${tmp}" ]] || { rm -f "${tmp}"; return 0; }
+    want_hdr="$(head -1 "${tmp}"),child_mb"
+    [[ -f "${OUT}" ]] || echo "${want_hdr}" > "${OUT}"
+    # Never append rows of a different width (e.g. run.sh gained a column since OUT began).
+    if [[ "$(head -1 "${OUT}")" != "${want_hdr}" ]]; then
+        echo "[steer_sweep.sh] ERROR: ${OUT} header differs from run.sh's — kept the rows in ${tmp}."
+        return 1
+    fi
+    tail -n +2 "${tmp}" | sed "s/\$/,${mb}/" >> "${OUT}"
+    rm -f "${tmp}"
+}
+
 for mb in ${SIZES}; do
+    tmp="$(dirname "${OUT}")/.steer_tmp_${mb}.csv"
+    if [[ -s "${tmp}" && "${DRY_RUN}" != "1" ]]; then
+        echo "[steer_sweep.sh] child_mb=${mb}: recovering $(( $(wc -l < "${tmp}") - 1 )) row(s) left by an interrupted run"
+        fold_tmp "${mb}" "${tmp}" || continue
+    fi
     # valid (column 17) rows already recorded for this size (child_mb is the last column)
     have=0
     [[ -f "${OUT}" ]] && have="$(awk -F, -v mb="${mb}" 'NR>1 && $NF==mb && $17==1 {n++} END{print n+0}' "${OUT}")"
@@ -57,25 +79,10 @@ for mb in ${SIZES}; do
     echo "[steer_sweep.sh] child_mb=${mb} — have ${have}, running ${need} more"
     [[ "${DRY_RUN}" == "1" ]] && continue
 
-    tmp="$(dirname "${OUT}")/.steer_tmp_${mb}.csv"
-    rm -f "${tmp}"   # run.sh writes its own header into a fresh file
     echo "$(date +%s) START steer,kernel,none,many,off,na,child_mb=${mb}" >> "${BREADCRUMB}" 2>/dev/null || true
-    "${SCRIPT_DIR}/run.sh" --manager kernel --protection none --attack many --swap off \
-        --child-mb "${mb}" --repeats "${need}" --timeout "${TIMEOUT}" --out "${tmp}"
+    "${SCRIPT_DIR}/run.sh" --manager kernel --protection none --attack many --swap off         --child-mb "${mb}" --repeats "${need}" --timeout "${TIMEOUT}" --out "${tmp}"
     echo "$(date +%s) DONE  steer,kernel,none,many,off,na,child_mb=${mb}" >> "${BREADCRUMB}" 2>/dev/null || true
-
-    # Append this size's rows with child_mb as an extra last column (header written once).
-    if [[ -f "${tmp}" ]]; then
-        want_hdr="$(head -1 "${tmp}"),child_mb"
-        [[ -f "${OUT}" ]] || echo "${want_hdr}" > "${OUT}"
-        # Never append rows of a different width (e.g. run.sh gained a column since OUT began).
-        if [[ "$(head -1 "${OUT}")" != "${want_hdr}" ]]; then
-            echo "[steer_sweep.sh] ERROR: ${OUT} header differs from run.sh's — kept the new rows in ${tmp}."
-            continue
-        fi
-        tail -n +2 "${tmp}" | sed "s/\$/,${mb}/" >> "${OUT}"
-        rm -f "${tmp}"
-    fi
+    fold_tmp "${mb}" "${tmp}"
 done
 
 echo "[steer_sweep.sh] done -> ${OUT}"

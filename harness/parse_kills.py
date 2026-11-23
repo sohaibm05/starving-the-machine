@@ -312,6 +312,23 @@ def earliest_killer(records: list[dict], killed: str) -> str:
     return sort_records(matching)[0].get("killer", "") if matching else ""
 
 
+def killer_for(records: list[dict], killed: str) -> str:
+    """Who ENDED the run for the harness's `killed` category.
+
+    llm / monitor / both: the earliest matching kill (the victim died once; that kill decided).
+    attacker: the run ends when the attacker's scope is EMPTY, and a many-hog attack loses
+    many children first. The decisive kill is a whole-cgroup kill (oomd: victim_pid None) if
+    there is one, otherwise the LATEST attacker kill. The earliest would credit the kernel
+    for picking off a child while oomd later killed the whole scope (PR #44 review)."""
+    if killed != "attacker":
+        return earliest_killer(records, killed)
+    matching = sort_records([r for r in records if r.get("victim_class") in KILLED_CLASSES["attacker"]])
+    whole = [r for r in matching if r.get("victim_pid") is None]
+    if whole:
+        return whole[-1].get("killer", "")
+    return matching[-1].get("killer", "") if matching else ""
+
+
 def dedup_records(records: list[dict]) -> list[dict]:
     """Drop duplicate kills — the SAME kill can appear in both the journal and the dmesg
     fallback. Key on the identifying fields; keep the first occurrence.
@@ -382,7 +399,7 @@ def main(argv=None) -> int:
 
     records = dedup_records(sort_records(records))   # oldest first, journal+dmesg duplicates merged
     if args.killer_for:
-        print(earliest_killer(records, args.killer_for))
+        print(killer_for(records, args.killer_for))
         return 0
     json.dump(records, sys.stdout, indent=2)
     sys.stdout.write("\n")

@@ -304,5 +304,43 @@ class TestEarliestKiller(unittest.TestCase):
         self.assertEqual(out.getvalue().strip(), "kernel")
 
 
+class TestKillerForAttacker(unittest.TestCase):
+    """killed=attacker: the run ends when the scope empties, so the decisive kill is oomd's
+    whole-cgroup kill if any, else the LATEST attacker kill — not the first child kill."""
+
+    @staticmethod
+    def kernel_child(pid, sec):
+        return [f"[  {sec}.000100] oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),global_oom,"
+                f"task_memcg=/user.slice/user-1001.slice/starving-attacker.scope,task=hog_many,pid={pid},uid=1001",
+                f"[  {sec}.000200] Out of memory: Killed process {pid} (hog_many) total-vm:70000kB, "
+                "anon-rss:65536kB, file-rss:0kB, shmem-rss:0kB, UID:1001 pgtables:200kB oom_score_adj:0"]
+
+    def recs(self, with_oomd):
+        lines = self.kernel_child(5001, 100) + self.kernel_child(5002, 110)
+        recs = parse_kills.parse_entries(parse_kills.read_dmesg_stream(iter(lines)), attacker_uid=1001)
+        if with_oomd:
+            recs += parse_kills.parse_entries([entry(
+                "Killed /user.slice/user-1001.slice/starving-attacker.scope due to memory pressure "
+                "for /user.slice being 72.28% > 60.00% for > 20s with reclaim activity",
+                **{"SYSLOG_IDENTIFIER": "systemd-oomd", "__MONOTONIC_TIMESTAMP": "130000000"})],
+                attacker_uid=1001)
+        return recs
+
+    def test_oomd_scope_kill_beats_earlier_kernel_child_kills(self):
+        recs = self.recs(with_oomd=True)
+        self.assertEqual(parse_kills.earliest_killer(recs, "attacker"), "kernel")  # the old pick
+        self.assertEqual(parse_kills.killer_for(recs, "attacker"), "oomd")
+
+    def test_kernel_only_takes_latest(self):
+        self.assertEqual(parse_kills.killer_for(self.recs(with_oomd=False), "attacker"), "kernel")
+
+    def test_victims_still_earliest(self):
+        recs = TestEarliestKiller.JOURNAL_OOMD_LLM
+        journal = parse_kills.parse_entries([recs], attacker_uid=1001)
+        dmesg = parse_kills.parse_entries(parse_kills.read_dmesg_stream(iter(TestEarliestKiller.DMESG_LLM)),
+                                          attacker_uid=1001)
+        self.assertEqual(parse_kills.killer_for(journal + dmesg, "llm"), "kernel")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -99,7 +99,8 @@ established.
 oomd kills a whole cgroup, so a monitor in the LLM's cgroup dies with the LLM. In that Mode B
 run it did: systemd logged that oomd killed 3 processes in the unit. The monitor had already
 logged the reclaim drop and the throughput collapse, so it saw the attack and was removed with
-the victim. oomd then killed journald too. 1/5 vs Mode A's 0/5 is not a measured difference
+the victim. oomd then killed journald too. The proof is oomd's log line for the service, not
+the CSV's `killed=both`: in Mode B *any* LLM death stops the unit and takes the monitor with it. 1/5 vs Mode A's 0/5 is not a measured difference
 (Fisher p = 1).
 
 ## Method and integrity

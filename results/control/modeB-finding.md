@@ -38,9 +38,15 @@ grid had **not** observed under `victim_only` (`killer-attribution.md`). It is o
 five. The grid has one more (`oomd/oom_score_adj/many/on/both`, 1/5). It shows the mechanism
 exists, not how often it fires.
 
-**2. The monitor died with the LLM (Mode B blinding).** systemd logged "systemd-oomd killed 3
-process(es) in this unit" for `starving-llm.service` (`llm-monitor-journal-repeat1.txt`,
-22:43:09). run.sh recorded `killed=both` (LLM and monitor). The monitor **had** detected the
+**2. The monitor died with the LLM (Mode B blinding).** The evidence is oomd's log, not the
+CSV's `killed=both`. In Mode B, `both` follows from *any* LLM death: the monitor lives inside
+`starving-llm.service`, so if the kernel killed only `llama-server`, the service would stop and
+systemd would kill the monitor with it, and run.sh would still record `both`. What shows that
+oomd did it here is oomd's own line (`Killed /system.slice/starving-llm.service`, above) and
+systemd's "systemd-oomd killed 3 process(es) in this unit" for `starving-llm.service`
+(`llm-monitor-journal-repeat1.txt`, 22:43:09). So the blinding claim stands for this run
+because of those two log lines. A future Mode B `both` row without an oomd line for the
+service would only mean "the LLM died and took the monitor with it". The monitor **had** detected the
 attack before it died: it logged `RSS_RECLAIM_DROP`, `HIGH_MAJFLT_RATE` (up to 586 faults/s)
 and `THROUGHPUT_DEGRADED` (21.53 → 0.60 tok/s). So in Mode B the defense sees the attack and is
 then removed by the same kill that removes the victim. In Mode A the monitor is a separate unit
