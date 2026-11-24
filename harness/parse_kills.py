@@ -92,6 +92,14 @@ EARLYOOM_ADJ_RE = re.compile(r"oom_score_adj (?P<adj>-?\d+)")
 OOMD_RE = re.compile(r"^Killed (?P<cgroup>\S+) due to ")
 
 # dmesg's leading "[   305.123456]" stamp: seconds since boot on the kernel's printk clock.
+# systemd (PID 1) logs, in the KILLED UNIT's journal, which OOM killer hit it, when it sees the
+# unit's memory.events oom_kill change (event-driven, so no polling race) or gets oomd's report:
+#   "<unit>: The kernel OOM killer killed some processes in this unit."
+#   "<unit>: systemd-oomd killed 3 process(es) in this unit."
+# The unit prefix may be in MESSAGE or only in the UNIT= field. Used for llm/monitor units only.
+SYSTEMD_UNIT_OOM_RE = re.compile(
+    r"(?:(?P<unit>\S+): )?(?:(?P<kernel>The kernel OOM killer killed some processes)"
+    r"|(?P<oomd>systemd-oomd killed \d+ process\(es\))) in this unit")
 DMESG_STAMP_RE = re.compile(r"^\[\s*(?P<sec>\d+)\.(?P<frac>\d+)\]")
 
 # harness `killed` category -> victim classes that satisfy it (run.sh --killer-for).
@@ -206,6 +214,20 @@ def parse_entries(entries, attacker_uid: int | None = None) -> list[dict]:
             last_constraint = (cm.group("pid"), memcg_m.group("memcg") if memcg_m else None)
             continue
 
+        # --- systemd's per-unit OOM verdict for the LLM / monitor unit --------
+        # A whole-unit record (no pid). Restricted to llm/monitor units: the attacker's
+        # scope also gets these messages, and killer_for() treats a pid-less attacker
+        # record as oomd's whole-scope kill.
+        m = SYSTEMD_UNIT_OOM_RE.search(msg)
+        if m:
+            victim_unit = m.group("unit") or e.get("UNIT", "") or ""
+            rec = _record(ts, "kernel" if m.group("kernel") else "oomd", None, None, victim_unit,
+                          None, None, None, None, attacker_uid)
+            if rec["victim_class"] in ("llm", "monitor"):
+                rec["source"] = "systemd-unit"
+                add(rec)
+            continue
+
         # --- systemd-oomd (oomd says "Killed <cgroup> due to ...") -----------
         m = OOMD_RE.search(msg)
         if m and (ident == "systemd-oomd" or unit.startswith("systemd-oomd") or " due to " in msg):
@@ -313,6 +335,11 @@ def earliest_killer(records: list[dict], killed: str) -> str:
 
 
 def killer_for(records: list[dict], killed: str) -> str:
+    rec = decisive_record(records, killed)
+    return rec.get("killer", "") if rec else ""
+
+
+def decisive_record(records: list[dict], killed: str) -> dict | None:
     """Who ENDED the run for the harness's `killed` category.
 
     llm / monitor / both: the earliest matching kill (the victim died once; that kill decided).
@@ -321,12 +348,14 @@ def killer_for(records: list[dict], killed: str) -> str:
     there is one, otherwise the LATEST attacker kill. The earliest would credit the kernel
     for picking off a child while oomd later killed the whole scope (PR #44 review)."""
     if killed != "attacker":
-        return earliest_killer(records, killed)
+        want = KILLED_CLASSES.get(killed, set())
+        matching = sort_records([r for r in records if r.get("victim_class") in want])
+        return matching[0] if matching else None
     matching = sort_records([r for r in records if r.get("victim_class") in KILLED_CLASSES["attacker"]])
     whole = [r for r in matching if r.get("victim_pid") is None]
     if whole:
-        return whole[-1].get("killer", "")
-    return matching[-1].get("killer", "") if matching else ""
+        return whole[-1]
+    return matching[-1] if matching else None
 
 
 def dedup_records(records: list[dict]) -> list[dict]:
@@ -368,8 +397,11 @@ def main(argv=None) -> int:
                     help="also read plain-text kernel-log lines (dmesg output) from this "
                          "file as a journald-drop fallback; merged with --input / the journal")
     ap.add_argument("--killer-for", default=None, choices=sorted(KILLED_CLASSES),
-                    help="print only the killer of the EARLIEST record matching this killed "
-                         "category (empty line if none) instead of the JSON records")
+                    help="print only the killer of the decisive record for this killed category "
+                         "(killer_for; empty line if none) instead of the JSON records")
+    ap.add_argument("--with-time", action="store_true",
+                    help="with --killer-for: also print that record's kernel-monotonic time in "
+                         "seconds since boot (tab-separated; empty if the record has none)")
     args = ap.parse_args(argv)
 
     records: list[dict] = []
@@ -399,7 +431,13 @@ def main(argv=None) -> int:
 
     records = dedup_records(sort_records(records))   # oldest first, journal+dmesg duplicates merged
     if args.killer_for:
-        print(killer_for(records, args.killer_for))
+        rec = decisive_record(records, args.killer_for)
+        killer = rec.get("killer", "") if rec else ""
+        if args.with_time:
+            mono = rec.get("mono_us") if rec else None
+            print(f"{killer}\t{mono / 1e6:.3f}" if mono is not None else f"{killer}\t")
+        else:
+            print(killer)
         return 0
     json.dump(records, sys.stdout, indent=2)
     sys.stdout.write("\n")

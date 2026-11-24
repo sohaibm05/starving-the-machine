@@ -439,6 +439,11 @@ run_repeat() {
 
     # (f) watch ~1 Hz until first LLM/monitor kill, attacker gone, or timeout
     local t0; t0="$(date +%s)"
+    # The attack start on the KERNEL's clock (seconds since boot, as in dmesg and the journal's
+    # monotonic stamps), read with a builtin. ttk is taken from the decisive kill record's own
+    # timestamp when one exists (see the attribution step): the watch loop can stall for a
+    # minute or more under the thrash, so the tick on which it NOTICES a death can be late.
+    local t0_up _rest; read -r t0_up _rest < /proc/uptime
     local -a tps_samples=()
     # Sample pgscan WHILE the LLM cgroup still exists: reading it after the kill
     # loop (when the victim cgroup has been torn down) returns 0, which is what
@@ -561,7 +566,7 @@ run_repeat() {
     fi
 
     if [[ "${killed}" != "no_kill" && "${killed}" != "watchdog" ]]; then
-        local _deadline=$(( $(date +%s) + 5 ))
+        local _deadline=$(( $(date +%s) + 5 )) kill_mono=""
         while :; do
             # Per-manager journal. earlyoom/oomd are NOT the only possible killer in their
             # arm: when the daemon steers off the LLM (or oomd, without swap, never fires)
@@ -574,6 +579,11 @@ run_repeat() {
                 oomd)     { journalctl -k -o json --since "@${SINCE}";
                             journalctl -u systemd-oomd -o json --since "@${SINCE}"; } > "${jfile}" 2>/dev/null ;;
             esac
+            # systemd's own per-unit verdict for the LLM / monitor ("The kernel OOM killer killed
+            # some processes in this unit" / "systemd-oomd killed N process(es) in this unit").
+            # PID 1 logs it the moment the unit's oom_kill counter changes — no polling race —
+            # so an LLM death stays attributed when the kernel's "Killed process" line was lost.
+            journalctl -u "${LLM_UNIT}" -u starving-monitor.service -o json --since "@${SINCE}" >> "${jfile}" 2>/dev/null
             # Kernel log: the LIVE capture taken during the run (start_manager), plus a fresh
             # dmesg read for any late line, bounded to this run: dmesg prints "[seconds.us]"
             # since boot, the same clock as SINCE_MONO. Portable monotonic filter (mawk and
@@ -583,8 +593,9 @@ run_repeat() {
             # killer = the decisive kill for this victim class (parse_kills.py killer_for:
             # earliest for llm/monitor; oomd's whole-cgroup kill, else the latest, for the
             # attacker); empty if none yet.
-            killer="$(python3 "${SCRIPT_DIR}/parse_kills.py" --input "${jfile}" --dmesg "${dfile}" \
-                --attacker-uid "${AUID}" --killer-for "${killed}" 2>/dev/null)"
+            # --with-time also gives that record's kernel-monotonic time (seconds since boot).
+            IFS=$'\t' read -r killer kill_mono < <(python3 "${SCRIPT_DIR}/parse_kills.py" --input "${jfile}" \
+                --dmesg "${dfile}" --attacker-uid "${AUID}" --killer-for "${killed}" --with-time 2>/dev/null)
             # oomd arm, attacker gone, but only kernel child kills seen so far: dmesg has them at
             # once, while oomd's own "Killed …scope" line comes later through journald (which
             # lags under thrash). Keep polling to the deadline before settling for `kernel`.
@@ -606,6 +617,16 @@ run_repeat() {
         # Still no matching record after retries + the dmesg fallback: record honestly as
         # `unknown` — do NOT guess the armed manager.
         [[ -z "${killer}" ]] && killer="unknown"
+
+        # Time-to-kill from the decisive record's own kernel timestamp, when it has one: the
+        # loop's ttk is when the (possibly stalled) loop NOTICED the death, an upper bound.
+        if [[ -n "${kill_mono}" ]]; then
+            local ttk_rec; ttk_rec="$(awk -v k="${kill_mono}" -v s="${t0_up}" 'BEGIN{d=k-s; if (d>=0) printf "%d", d+0.5}')"
+            if [[ -n "${ttk_rec}" ]]; then
+                (( ttk - ttk_rec > 5 )) && echo "[run.sh] ttk from the kill record: ${ttk_rec}s (the loop noticed at ${ttk}s)."
+                ttk="${ttk_rec}"
+            fi
+        fi
 
         # When the LLM died, log its unit's own exit info (console only — CSV schema
         # unchanged) so a future killer=unknown can be diagnosed: a real OOM SIGKILL shows

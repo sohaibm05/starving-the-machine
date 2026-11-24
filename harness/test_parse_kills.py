@@ -342,5 +342,60 @@ class TestKillerForAttacker(unittest.TestCase):
         self.assertEqual(parse_kills.killer_for(journal + dmesg, "llm"), "kernel")
 
 
+class TestSystemdUnitVerdict(unittest.TestCase):
+    """systemd's own per-unit OOM message attributes an LLM death when the kernel's
+    "Killed process" line was lost (ring-buffer overrun), and tells kernel from oomd."""
+
+    @staticmethod
+    def unit_msg(text, unit, mono_s, prefixed=True):
+        return entry((f"{unit}: " if prefixed else "") + text,
+                     **{"SYSLOG_IDENTIFIER": "systemd", "UNIT": unit,
+                        "__MONOTONIC_TIMESTAMP": str(int(mono_s * 1e6))})
+
+    def test_kernel_unit_message_attributes_llm(self):
+        recs = parse_kills.parse_entries([self.unit_msg(
+            "The kernel OOM killer killed some processes in this unit.", "starving-llm.service", 812.5)],
+            attacker_uid=1001)
+        self.assertEqual(len(recs), 1)
+        self.assertEqual((recs[0]["killer"], recs[0]["victim_class"]), ("kernel", "llm"))
+        self.assertEqual(parse_kills.killer_for(recs, "llm"), "kernel")
+
+    def test_oomd_unit_message_and_unprefixed_form(self):
+        recs = parse_kills.parse_entries([self.unit_msg(
+            "systemd-oomd killed 3 process(es) in this unit.", "starving-llm.service", 900, prefixed=False)],
+            attacker_uid=1001)
+        self.assertEqual(parse_kills.killer_for(recs, "both"), "oomd")
+
+    def test_attacker_scope_unit_message_is_ignored(self):
+        # It would otherwise look like a whole-scope (pid-less) kill to killer_for("attacker").
+        recs = parse_kills.parse_entries([self.unit_msg(
+            "The kernel OOM killer killed some processes in this unit.", "starving-attacker.scope", 50)],
+            attacker_uid=1001)
+        self.assertEqual(recs, [])
+
+    def test_kernel_line_still_wins_when_present(self):
+        # The kernel's own line (t=290 s) is earlier than systemd's report (t=291 s).
+        dmesg = parse_kills.parse_entries(parse_kills.read_dmesg_stream(iter(TestEarliestKiller.DMESG_LLM)),
+                                          attacker_uid=1001)
+        unit = parse_kills.parse_entries([self.unit_msg(
+            "The kernel OOM killer killed some processes in this unit.", "starving-llm.service", 291)],
+            attacker_uid=1001)
+        rec = parse_kills.decisive_record(unit + dmesg, "llm")
+        self.assertEqual((rec["killer"], rec["victim_pid"]), ("kernel", 2000))
+
+    def test_with_time_cli(self):
+        import contextlib, io, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            j = os.path.join(d, "j.json")
+            with open(j, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(self.unit_msg(
+                    "The kernel OOM killer killed some processes in this unit.",
+                    "starving-llm.service", 812.5)) + "\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                parse_kills.main(["--input", j, "--attacker-uid", "1001", "--killer-for", "llm", "--with-time"])
+        self.assertEqual(out.getvalue().strip().split("\t"), ["kernel", "812.500"])
+
+
 if __name__ == "__main__":
     unittest.main()
