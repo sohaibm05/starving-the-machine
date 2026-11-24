@@ -1,0 +1,14 @@
+# kernel journal: attack-start markers
+1795516002.646090 starving-vm unknown: starving-attack-start 292169-1
+1795516248.098828 starving-vm unknown: starving-attack-start 292169-2
+1795516512.158848 starving-vm unknown: starving-attack-start 292169-3
+# starving-llm.service: systemd OOM verdicts
+1795515984.543186 starving-vm systemd[1]: Started starving-llm.service - Starving the Machine — Local LLM Victim Service (mmap mode).
+1795516022.381206 starving-vm systemd[1]: starving-llm.service: The kernel OOM killer killed some processes in this unit.
+1795516035.627150 starving-vm systemd[1]: starving-llm.service: Failed with result 'oom-kill'.
+1795516233.375239 starving-vm systemd[1]: Started starving-llm.service - Starving the Machine — Local LLM Victim Service (mmap mode).
+1795516265.903429 starving-vm systemd[1]: starving-llm.service: The kernel OOM killer killed some processes in this unit.
+1795516289.991566 starving-vm systemd[1]: starving-llm.service: Failed with result 'oom-kill'.
+1795516495.867718 starving-vm systemd[1]: Started starving-llm.service - Starving the Machine — Local LLM Victim Service (mmap mode).
+1795516532.067770 starving-vm systemd[1]: starving-llm.service: The kernel OOM killer killed some processes in this unit.
+1795516547.512587 starving-vm systemd[1]: starving-llm.service: Failed with result 'oom-kill'.

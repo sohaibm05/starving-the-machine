@@ -64,4 +64,4 @@ as proposed · ◐ done differently or partly · ✗ not done. Every "differentl
 | `bench_protections.sh` per-protection latency benchmark | ✗ | never run; per-protection tok/s comes from the grid's `tokens_per_sec` |
 | H5 at p < 0.05 | ✅ (late) | 2 more Gate 1 repeats per mode run on Nov 24 (`results/gate1_extra/`): p = 0.0079 |
 | Mode B across all oomd cells | ◐ | 2 cells × 5 only |
-| Clean attribution of every LLM kill | ✅ (grid) | 0 grid rows `killer=unknown` after the live-capture re-runs (grid_v6–v8); the 3 sweep deaths stay unknown (sweep not re-run); the re-run with a live kernel-log capture attributed 15/15 (grid_v6). `vm.oom_dump_tasks=0` would also help; not applied |
+| Clean attribution of every LLM kill | ✅ | 0 `killer=unknown` left: the grid re-runs (grid_v6–v8) and the sweep's 64 MB re-run (`steer_sweep_v2.csv`) attributed every LLM death; the re-run with a live kernel-log capture attributed 15/15 (grid_v6). `vm.oom_dump_tasks=0` would also help; not applied |

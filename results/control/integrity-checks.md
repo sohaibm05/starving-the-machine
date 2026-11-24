@@ -51,7 +51,7 @@ Data: [`steer_sweep.csv`](steer_sweep.csv); evidence: [`evidence-grid_v4/`](evid
 
 | child_mb | LLM died | outcome otherwise | LLM live oom_score (median) | tok/s while alive (median of 3) |
 | --- | --- | --- | --- | --- |
-| 64 (the grid's size) | **3/3** (12–28 s) | — | 707 | 13.75 |
+| 64 (the grid's size) | **3/3** (all kernel kills, ~18–20 s in) | — | 707 | 13.75 |
 | 256 | 0/3 | watchdog 3/3 | 686 | 11.59 |
 | 512 | 0/3 | watchdog 3/3 | 686 | 6.53 |
 | 1024 | 0/3 | watchdog 3/3 | 691 | **0.00** |
@@ -87,10 +87,12 @@ measurement artifact in `killer-attribution.md`). (3) `attacker_peak_rss_kb` in 
 a resident size for most rows (up to 66 GB on a 4 GB VM): when `memory.peak` reads 0 after the
 scope is gone, run.sh falls back to the hog's progress file, which is `children × child_mb`
 for every child spawned and not yet reaped — including children still allocating, or stuck
-in reclaim (`attacker/hog_many.c` `write_progress`). Read it as "memory requested", not peak RSS. (4) The three 64 MB LLM deaths are
-`killer=unknown` (ring-buffer overrun; `killer-attribution.md`). The kernel is the only
-manager armed, and the earlyoom and oomd daemons were not running, so the kernel is the
-inferred killer.
+in reclaim (`attacker/hog_many.c` `write_progress`). Read it as "memory requested", not peak RSS. (4) The three 64 MB LLM deaths were first
+`killer=unknown` (ring-buffer overrun; `killer-attribution.md`). The 64 MB size was re-run with
+the live kernel-log capture (`steer_sweep_v2.csv`, `evidence-steer_v2/`): 3/3 LLM deaths again,
+all attributed `kernel`, with systemd's per-unit message agreeing, about 18–20 s after the attack
+started. The table keeps the original run's oom_score and tok/s (the re-run's, 701 and 8.63, are
+within the run-to-run spread).
 
 ## Check #4 — CVE-2026-15059 (systemd-oomd Varlink path-traversal kill)
 

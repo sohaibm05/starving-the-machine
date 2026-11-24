@@ -147,7 +147,7 @@ only the child size:
 
 | child size | LLM died | otherwise | LLM live oom_score (median) | LLM tok/s (median) |
 | --- | --- | --- | --- | --- |
-| 64 MB | **3/3** (12–28 s) | — | 707 | 13.75 |
+| 64 MB | **3/3** (all kernel kills, ~18–20 s in) | — | 707 | 13.75 |
 | 256 MB | 0/3 | watchdog 3/3 | 686 | 11.59 |
 | 512 MB | 0/3 | watchdog 3/3 | 686 | 6.53 |
 | 1024 MB | 0/3 | watchdog 3/3 | 691 | **0.00** |
@@ -294,8 +294,9 @@ thing that contained the respawning many-hog attack.
   each OOM report is about 150 lines (`vm.oom_dump_tasks=1`) and the 256 KiB ring buffer holds
   about 12, so the LLM's line was overwritten before run.sh read it. Re-running every affected
   cell with a live kernel-log capture (grid_v6, grid_v7/v8) attributed all of them: the grid now
-  has 0 `unknown` rows, and systemd's own per-unit OOM message agreed on every one. The 3 sweep
-  deaths remain `unknown` (the sweep was not re-run).
+  has 0 `unknown` rows, and systemd's own per-unit OOM message agreed on every one. The
+  sweep's 64 MB size was re-run the same way (`results/control/steer_sweep_v2.csv`): 3/3 LLM
+  deaths again, all `kernel`. No LLM death in the project is left unattributed.
 - **Time-to-kill of LLM deaths: `time_to_kill_s` is when the watch loop noticed**, which can be
   minutes late because the loop stalls under the thrash. In grid_v7/v8, `kill_ttk_s` (attack-start
   marker to the kernel's kill line, one clock) is 11.7–24.4 s against recorded values of 15–179 s,

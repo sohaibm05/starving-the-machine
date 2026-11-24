@@ -343,3 +343,10 @@ the builtin-only liveness probes back to back with the clock. The cell was re-ru
 of every run with the post-grid_v5 loop, comparing systemd's OOM messages for `starving-llm.service`
 with the recorded LLM deaths: grid_v5 0 vs 0, grid_v6 15 vs 15, grid_v7 15 vs 14. This was the
 only affected row.
+
+**Steering sweep, 64 MB re-run (steer_sweep_v2.csv, 2026-11-24).** The sweep's three 64 MB
+LLM deaths were the last `unknown` killers in the project. Re-run with the current harness:
+3/3 LLM deaths, all `kernel`, each confirmed by systemd's per-unit message. `kill_ttk_s` was
+17.6 and 19.2 s (systemd: 17.8 and 19.9 s). In repeat 1 it was left empty: the attack-start
+marker is in the kernel journal but was not in run.sh's live capture (presumably the capture fell
+behind as the flood began), and run.sh does not guess. **No LLM death is unattributed now.**

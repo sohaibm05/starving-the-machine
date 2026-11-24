@@ -1,0 +1,18 @@
+[grid_lib] livelock watchdog armed (system.slice).
+[steer_sweep.sh] child_mb=64 — have 0, running 3 more
+[run.sh] --- cell kernel/none/many/swap=off/topo=na repeat 1/3 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=43s base_tps=13.87 tps=3.42 pgscanΔ=853125 valid=1
+[run.sh] --- cell kernel/none/many/swap=off/topo=na repeat 2/3 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=17.6 (kmsg clock); the loop noticed at 112s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=112s base_tps=5.47 tps=8.63 pgscanΔ=0 valid=1
+[run.sh] --- cell kernel/none/many/swap=off/topo=na repeat 3/3 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=19.2 (kmsg clock); the loop noticed at 92s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=92s base_tps=8.26 tps=9.94 pgscanΔ=839496 valid=1
+[run.sh] appended 3 row(s) to /opt/starving-results/.steer_tmp_64.csv
+[steer_sweep.sh] done -> /opt/starving-results/steer_sweep_v2.csv
