@@ -519,11 +519,19 @@ run_repeat() {
             # filter (works under mawk and gawk).
             dmesg 2>/dev/null | awk -v s="${SINCE_MONO}" \
                 'match($0,/\[[ ]*[0-9]+\./){n=substr($0,RSTART,RLENGTH);gsub(/[^0-9]/,"",n);if(n+0>=s)print}' > "${dfile}"
-            # killer = whoever made the EARLIEST kill of the victim class (by kernel-monotonic
-            # time across journal + dmesg, not by capture order); empty if none yet.
+            # killer = the decisive kill for this victim class (parse_kills.py killer_for:
+            # earliest for llm/monitor; oomd's whole-cgroup kill, else the latest, for the
+            # attacker); empty if none yet.
             killer="$(python3 "${SCRIPT_DIR}/parse_kills.py" --input "${jfile}" --dmesg "${dfile}" \
                 --attacker-uid "${AUID}" --killer-for "${killed}" 2>/dev/null)"
-            [[ -n "${killer}" ]] && break
+            # oomd arm, attacker gone, but only kernel child kills seen so far: dmesg has them at
+            # once, while oomd's own "Killed …scope" line comes later through journald (which
+            # lags under thrash). Keep polling to the deadline before settling for `kernel`.
+            if [[ "${MANAGER}" == "oomd" && "${killed}" == "attacker" && "${killer}" != "oomd" ]]; then
+                :
+            elif [[ -n "${killer}" ]]; then
+                break
+            fi
             (( $(date +%s) >= _deadline )) && break
             sleep 0.5
         done

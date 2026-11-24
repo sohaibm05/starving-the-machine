@@ -203,6 +203,7 @@ def aggregate_cells(rows: list[dict]) -> list[dict]:
         # empty or unrecognised killer counts as `unknown`. (Phase 1: killer breakdown.)
         killer_counts = {k: 0 for k in KILLERS}
         monitor_killers: Counter = Counter()
+        attacker_killers: Counter = Counter()   # killer of each killed=attacker row (caveats)
         for r, o in zip(grp, outcomes):
             if o == "no_kill":
                 continue
@@ -211,6 +212,8 @@ def aggregate_cells(rows: list[dict]) -> list[dict]:
             killer_counts[k] += 1
             if o in ("monitor", "both"):
                 monitor_killers[k] += 1
+            if o == "attacker":
+                attacker_killers[k] += 1
         # Per-row throughput retained during the attack: tokens_per_sec / that row's own
         # baseline_tokens_per_sec. Pairing on this ratio (not raw tok/s) removes the
         # repeat-to-repeat baseline drift. Caveat: the grid window ENDS AT THE KILL.
@@ -251,6 +254,7 @@ def aggregate_cells(rows: list[dict]) -> list[dict]:
             "host_dos_kills": host_dos_kills, "watchdog_below_cap": watchdog_below_cap,
             "watchdog_ttks": watchdog_ttks,
             "killer_counts": killer_counts, "monitor_killers": dict(monitor_killers),
+            "attacker_killers": dict(attacker_killers),
             "median_tps_ratio": round(statistics.median(ratios), 3) if ratios else 0.0,
             "c_llm": c_llm, "c_both": c_both, "c_monitor": c_monitor,
             "llm_kill_rate": round(llm_kills / n, 3) if n else 0.0,
@@ -973,13 +977,24 @@ def render_caveats(cells: list[dict], superseded: list[tuple]) -> list[str]:
                    f"(results/control/killer-attribution.md). These ttk values are lower bounds, and a "
                    f"killed=attacker row can carry the same error. Fixed in harness/run.sh; re-run the cells.")
     elif n_wd:
-        n_atk = sum(c["attacker_kills"] for c in cells)
+        # killed=attacker rows split by how strongly their kill record rules out the old run.sh
+        # misread (the watch ending while the attack ran on). A single hog has ONE process, so
+        # its kill record means the attack really ended; an oomd record is a whole-cgroup kill.
+        # A many-hog row whose record is a per-process (kernel/earlyoom) kill proves little:
+        # with OOMPolicy=continue those child kills happen whether or not the attack ended.
+        atk = [(c["attack"], k, n) for c in cells for k, n in c.get("attacker_killers", {}).items()]
+        n_atk = sum(n for _, _, n in atk)
+        n_unk = sum(n for _, k, n in atk if k == "unknown")
+        n_strong = sum(n for a, k, n in atk if k != "unknown" and (a == "single" or k == "oomd"))
+        n_weak = n_atk - n_unk - n_strong
         out.append(f"- All {n_wd} `killed=watchdog` rows reach the watchdog cap. The earlier run.sh artifact "
                    f"(the watch ended while the attack ran on: sub-cap watchdog rows and one false "
-                   f"killed=attacker) was confined to the oom_score_adj many/off cells, now superseded by a re-run "
-                   f"with the fixed run.sh (results/control/killer-attribution.md). Cells not re-run used the old "
-                   f"run.sh, but every one of their {n_atk} killed=attacker rows has a matching kill record in the "
-                   f"journal/dmesg, which a misread liveness probe alone cannot produce.")
+                   f"killed=attacker) was found in the oom_score_adj many/off cells, now superseded by a re-run "
+                   f"with the fixed run.sh (results/control/killer-attribution.md). Other rows used the old "
+                   f"run.sh. Of the {n_atk} killed=attacker rows in this analysis, {n_strong} have a kill record that confirms "
+                   f"the attack ended (a single-hog kill, or oomd's whole-cgroup kill); {n_weak} are many-hog rows "
+                   f"whose record is a per-process child kill, which does not by itself rule the artifact out; "
+                   f"{n_unk} have no kill record (`killer=unknown`).")
     out.append("- The grid's `tokens_per_sec` is a median over an attack window that ends at the kill, so it "
                "dilutes the reclaim slowdown; H5's primary evidence is the Gate 1 premise runs.")
     if thin:

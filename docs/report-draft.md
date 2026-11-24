@@ -281,8 +281,10 @@ thing that contained the respawning many-hog attack.
   loop stalls under this pressure, and it read the clock before the stall. Fixed, and the
   affected cells were re-run (grid_v5): no early-ended watch remains, and the outcome is
   unchanged (uncontained). An earlier "stale watchdog clock" explanation was retracted
-  (`results/control/killer-attribution.md`). Cells not re-run used the old harness; every one
-  of their `killed=attacker` rows has a matching kill record in the logs.
+  (`results/control/killer-attribution.md`). Cells not re-run used the old harness. All 213
+  `killed=attacker` rows have a kill record that confirms the attack ended: the kill of a
+  single hog (one process), or oomd's kill of the whole attacker cgroup. None rests on a
+  many-hog child kill, which would not rule the artifact out.
 - **`killer=unknown`** on 17 + 4 + 1 grid rows (and the 3 sweep deaths). Each OOM report is
   about 150 lines (`vm.oom_dump_tasks=1`), and the 256 KiB ring buffer holds about 12, so the
   LLM's line is overwritten. These rows still count as LLM deaths and change no verdict.
