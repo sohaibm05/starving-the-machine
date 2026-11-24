@@ -61,6 +61,11 @@ CELLS=(
     "oomd      none           many    off   victim_only"
     "oomd      none           many    off   both"
     "kernel    memory_min     single  off   na"
+    # grid_v7: the last killer=unknown rows (9), re-run with the live kernel-log capture and
+    # systemd's per-unit verdict; also the first VM run of kill_ttk_s.
+    "earlyoom  avoid          many    off   na"
+    "oomd      avoid          many    off   victim_only"
+    "oomd      avoid          many    off   both"
 )
 # Select cells: --only must match the whole comma-joined key (a glob), never a substring.
 SELECTED=()
