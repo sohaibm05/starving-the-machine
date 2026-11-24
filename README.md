@@ -44,7 +44,8 @@ The whole grid in one command (resumable; arms the livelock watchdog, skips the
 unmeasurable many-hog × swap=on cells):
 `sudo harness/run_grid.sh --repeats 5 --out results/grid_v3.csv`
 
-Analyse: `python3 llm/analyze_results.py results/grid_v3.csv` → per-cell medians,
+Analyse (the exact command, with the re-run files, is in "Reproduce from scratch", step 6):
+`python3 llm/analyze_results.py results/grid_v3.csv …` → per-cell medians,
 Wilson CIs, and the H1–H5 verdicts (written to `results/grid_v3-analysis.md`).
 
 ## Environment note
@@ -124,6 +125,7 @@ Every driver supports `--dry-run`.
 **6. Analyse and test** (Python 3 standard library only):
 ```
 python3 llm/analyze_results.py results/grid_v3.csv --supersede results/grid_v4.csv \
-  --supersede results/grid_v5.csv --gate1-dir results/gate1 -o results/grid_v3-analysis.md
+  --supersede results/grid_v5.csv --gate1-dir results/gate1 --gate1-dir results/gate1_extra \
+  -o results/grid_v3-analysis.md
 python3 -m unittest harness/test_parse_kills.py llm/test_owner_b.py
 ```

@@ -8,7 +8,7 @@ it, and its source. Numbers match `docs/report-draft.md`.
 | 1 | Starving the Machine | An unprivileged user can make Linux kill your local LLM, without any exploit | title, question in one line, both names | `docs/proposal.pdf` |
 | 2 | Threat model | The attacker is a different user with no rights; it only asks for memory | the 3-box diagram: attacker (user.slice) → pressure → OOM manager → LLM / monitor / hog (system.slice) | proposal p.5, `harness/setup_attacker.sh` |
 | 3 | Three referees | kernel & earlyoom kill the highest `oom_score` process; oomd kills the most-reclaiming *cgroup* | 3-row table: trigger / victim signal / kills | `mm/oom_kill.c`, earlyoom(1), `src/oom/oomd-util.c` |
-| 4 | Why mmap is interesting | Clean weight pages are reclaimed first: the model shrinks (lower score) and slows (re-faults); mlock pins both | Gate 1: VmRSS −73 %, 12.2 → 0.54 tok/s vs mlock 15.2 | [FIGURE: fig3_gate1_tokens] `docs/gate1-findings.md` |
+| 4 | Why mmap is interesting | Clean weight pages are reclaimed first: the model shrinks (lower score) and slows (re-faults); mlock pins both | Gate 1 (5 vs 5): VmRSS −73 %, 12.2 → 0.41 tok/s vs mlock 14.8, p = 0.0079 | [FIGURE: fig3_gate1_tokens] `docs/gate1-findings.md` |
 | 5 | Experiment | 62 cells × 5 repeats; who died + who killed, from the logs | grid factors, per-repeat loop, controls table; "excluded: 14 host-DoS cells" | `harness/run.sh`, report §4 |
 | 6 | H1: it works | many-hog × swap off kills the LLM 5/5 under every manager configuration (kernel + earlyoom kill it directly; in the oomd arm the kernel backstop does, oomd never fires with swap off); one big hog 0/190 | [FIGURE: fig1_kill_rate_heatmap] | `results/grid_v3-analysis.md` §1–2 |
 | 7 | Why: fragmentation (dose-response) | The victim flips between 64 and 256 MB children; the bar is the *reclaimed* LLM (~115–240 MB) | [FIGURE: fig2_steering_sweep]; 0 tok/s survivors at ≥ 1 GB | `results/control/integrity-checks.md` |
@@ -16,7 +16,7 @@ it, and its source. Numbers match `docs/report-draft.md`.
 | 9 | H3: mlock's two faces | mlock raises the score (866 vs 716) but cuts reclaim (27k vs 630k); kill rates are saturated so H3 stays inconclusive | [FIGURE: fig5_h3_signals] | report §5.4 |
 | 10 | H4: no universal defence | memory.min, mlock, avoid lose 5/5; oom_score_adj saves the LLM but nothing contains the attack | protection × manager table (✓ / ✗ / "survives, attack uncontained") | report §5.5 |
 | 11 | oomd blinds the monitor | Once, oomd ranked the LLM cgroup first by pgscan and killed it; the monitor inside died with it | oomd's own log lines (3 lines) + timeline: alert → kill → journald killed | `results/control/modeB-finding.md` |
-| 12 | Limits & takeaways | N = 5, saturated kill rates, H5 underpowered (p floor 0.10), lower-bound ttk, unknown killers; mmap is the model's cover *and* its exposure | 4 bullets + one-sentence conclusion | report §7, §9 |
+| 12 | Limits & takeaways | N = 5, saturated kill rates, H5's mlock side is its baseline (hog killed), unknown killers; mmap is the model's cover *and* its exposure | 4 bullets + one-sentence conclusion | report §7, §9 |
 
 Backup slides (for Q&A, not presented): the not-largest control run; the ring-buffer
 explanation of `killer=unknown`; the retracted "stale watchdog clock" and how we caught it

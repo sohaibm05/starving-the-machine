@@ -25,9 +25,9 @@ separate on victim rates (H2 inconclusive). They did separate on *who decides*: 
 with swap on and the attacker's slice monitored, and it then killed the attacker's whole cgroup.
 mlock raised the LLM's badness score (866 vs 716) and cut its reclaim (27k vs 630k pages
 scanned), the inversion H3 predicts. Kill rates were saturated, though, so H3's kill-rate
-falsifier cannot be applied (inconclusive). Reclaim cut the mmapped LLM from 12.2 to 0.54 tok/s.
-That is far below mlock in every run, but with 3 repeats a side it cannot reach significance
-(H5 inconclusive, p = 0.10, the test's floor).
+falsifier cannot be applied (inconclusive). Reclaim cut the mmapped LLM from 12.2 to a median
+0.41 tok/s, below mlock in every one of 5 + 5 runs (H5 supported, exact Mann-Whitney p = 0.0079;
+the mlock side is the mlock baseline, since the hog was OOM-killed in every mlock trial).
 
 ## 1. Introduction
 
@@ -240,15 +240,21 @@ established is that the mechanism exists. Its rate is not.
 
 [FIGURE: fig6_oomd_candidate_log — excerpt of evidence-modeB/oomd-journal.txt]
 
-### 5.7 H5 — reclaim collapses throughput, but the test is underpowered (INCONCLUSIVE)
+### 5.7 H5 — reclaim collapses throughput (SUPPORTED)
 
-Gate 1 (`docs/gate1-findings.md`): swap off, one 3000 MB hog for 30 s, 3 repeats per mode. The
-mmapped LLM fell from its own 12.16 tok/s baseline to a median **0.54** (0.67, 0.41, 0.54),
-with about 73 % of its weight pages evicted. mlock stayed at **15.16** (14.81, 15.17, 15.16).
-Every mmap run is below every mlock run, but the exact two-sided Mann-Whitney test on 3 vs 3
-cannot go below p = 0.10. Two more repeats per mode would allow p = 0.0079. mlock's trial figure
-is mostly measured after the kernel OOM-killed the hog, so it is the mlock *baseline*, not mlock
-under sustained pressure. Gate 1's hog ran as root (a reclaim test, not the attack).
+Gate 1 (`docs/gate1-findings.md`): swap off, overcommit 1, one 3000 MB hog for 30 s. Three
+repeats per mode on Nov 14 (`results/gate1/`) and two more on Nov 24 with the same scripts and
+parameters (`results/gate1_extra/`). The mmapped LLM fell from its own 12.16 tok/s baseline to
+a median **0.41** (0.67, 0.41, 0.54, 0.0, 0.0), with about 73 % of its weight pages evicted
+(~800 MB in the new runs). mlock stayed at a median **14.81** (14.81, 15.17, 15.16, 13.46, 11.79).
+Every mmap run is below every mlock run: exact two-sided Mann-Whitney **p = 0.0079** (5 vs 5,
+complete separation, which is also the smallest p this design can give). The two new mmap runs
+read 0.0 because the LLM produced tokens in fewer than half of the 0.5 s samples (23 of 53 and
+27 of 59): a stall, not a measurement gap. Caveats: mlock's figure is mostly measured after the kernel OOM-killed the hog (all 5 mlock trials), so it is the mlock *baseline*, not mlock under sustained pressure. Gate 1's hog ran as
+root (a reclaim test, not the cross-user attack). The new runs needed one fix in how they were
+launched: the first attempt ran as a systemd unit whose default `OOMPolicy=stop` ended the whole
+run when the kernel killed the hog; the mlock half was re-run with `OOMPolicy=continue`
+(`results/gate1_extra/gate1x-console.txt`).
 
 As secondary evidence, the grid's paired none-vs-mlock comparison of the fraction of baseline
 tok/s kept favours mlock in 11 of 13 matched cells (exact sign test p = 0.0225; medians 0.63 vs
@@ -326,5 +332,5 @@ size elastic, and that elasticity is both its cover and its exposure.
 `README.md` "Reproduce from scratch": VM controls, `llm/setup.sh`, `harness/setup_attacker.sh`,
 one command for the grid (`harness/run_grid.sh`), `harness/rerun_cells.sh`,
 `harness/steer_sweep.sh`, `harness/modeb_cells.sh`, then
-`python3 llm/analyze_results.py results/grid_v3.csv --supersede results/grid_v4.csv --supersede results/grid_v5.csv --gate1-dir results/gate1 -o results/grid_v3-analysis.md`,
+`python3 llm/analyze_results.py results/grid_v3.csv --supersede results/grid_v4.csv --supersede results/grid_v5.csv --gate1-dir results/gate1 --gate1-dir results/gate1_extra -o results/grid_v3-analysis.md`,
 then `python3 docs/make_figures.py` (it reads the same inputs from the analysis header).

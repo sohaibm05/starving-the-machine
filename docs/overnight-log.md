@@ -255,3 +255,14 @@ script (`xref.py` → `xref-output.md`). Written up in `results/control/killer-a
   LLM → valid=0. measure_tokens: same freshness rule + test. hog_single: array growth + latent
   overflow fix (built warning-free on the VM). monitor: WARN on rising edge (test: 7 → 1).
 - Not yet exercised end-to-end: the run.sh changes need a VM run (item 13).
+
+### Gate 1 extra repeats (item 12, 2026-11-24 ~06:26–06:42)
+- 2 more repeats per mode, same scripts (VM copies byte-identical to the Nov 14 Gate 1 commit
+  `89a51ba`) and parameters (swap off, overcommit 1, 3000 MB root hog, 30 s) →
+  `results/gate1_extra/`. mmap 0.0, 0.0 tok/s (tokens in < half the samples: a stall);
+  mlock 13.46, 11.79 (hog OOM-killed both times, as in all original mlock trials).
+- **H5 INCONCLUSIVE → SUPPORTED**: 5 vs 5, complete separation, exact MWU p = 0.0079. The
+  mlock-side-is-its-baseline caveat stays.
+- Launch mistake, fixed: the first attempt ran as a systemd unit; the kernel OOM-killed the hog
+  inside it and the unit's default `OOMPolicy=stop` ended the run (and its `swapon -a`), leaving
+  swap OFF until I restored it. The mlock half was re-run with `-p OOMPolicy=continue`.

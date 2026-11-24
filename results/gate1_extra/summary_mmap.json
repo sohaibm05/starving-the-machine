@@ -1,0 +1,28 @@
+{
+  "load_mode": "mmap",
+  "repeats": 2,
+  "survived": true,
+  "pid_per_run": [
+    238746,
+    239006
+  ],
+  "samples_per_run": [
+    53,
+    59
+  ],
+  "median_tokens_per_sec": 0.0,
+  "min_tokens_per_sec": 0.0,
+  "initial_VmRSS_kB": 1206756,
+  "min_VmRSS_kB": 407246,
+  "VmRSS_shrink_kB": 799510,
+  "RssFile_shrink_kB": 799528,
+  "max_VmLck_kB": 0,
+  "initial_oom_score": 867,
+  "min_oom_score": 734,
+  "oom_score_drop": 133,
+  "cgroup_pgscan_delta": 1794743,
+  "cgroup_pgmajfault_delta": 672,
+  "proc_majflt_delta": 652,
+  "max_psi_some_avg10": 21.36,
+  "max_psi_full_avg10": 20.66
+}

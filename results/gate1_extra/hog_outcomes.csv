@@ -1,0 +1,3 @@
+utc,mode,repeat,hog_pid,outcome,rc
+2026-11-24T01:30:53Z,mlock,r1,239781,oom_killed,137
+2026-11-24T01:31:29Z,mlock,r2,239843,oom_killed,137

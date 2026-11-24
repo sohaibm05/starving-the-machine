@@ -73,12 +73,14 @@ raises the live `oom_score` (867 vs 715 swap off, 824 vs 722 swap on) and cuts t
 pgscan (27k vs 630k). We report the mechanism as supported at the signal level and the
 hypothesis as inconclusive, rather than overclaim.
 
-**10. Why is H5 inconclusive when mmap fell to 0.54 tok/s?**
-The primary test is an exact two-sided Mann-Whitney on 3 vs 3 Gate 1 repeats. Its smallest
-possible p-value is 2/C(6,3) = 0.10, so no effect size can reach 0.05. Every mmap run
-(0.41–0.67) was below every mlock run (14.81–15.17). Two more repeats per mode would allow
-p = 0.0079. mlock's figure is also mostly after the hog was OOM-killed, so it is the mlock
-baseline, not mlock under pressure (`docs/gate1-findings.md`).
+**10. How strong is H5, and what is it compared against?**
+The primary test is an exact two-sided Mann-Whitney on the Gate 1 repeats. With 3 vs 3 its
+smallest possible p was 2/C(6,3) = 0.10, so we ran 2 more per mode (same scripts, same
+parameters; `results/gate1_extra/`). At 5 vs 5 every mmap run (0.0–0.67 tok/s) is below every
+mlock run (11.79–15.17): p = 2/C(10,5) = 0.0079, H5 supported. The honest limit is the
+comparator: mlock's figure is mostly after the kernel OOM-killed the hog, so it is the mlock
+baseline, not mlock under pressure. The cleanest statement is mmap against its own 12.16 tok/s
+baseline (~30x slower).
 
 **11. Does `oom_score_adj` defend the LLM?**
 Under the kernel and earlyoom it keeps the LLM alive in the many-hog cells (0 deaths), but
@@ -148,7 +150,8 @@ host dying. We report it qualitatively (`results/control/host-dos-finding.md`) a
 it. Only oomd's whole-cgroup kill contained that attack, which is a finding in itself.
 
 **20. What would you change with more time?**
-More repeats (10, as proposed) and 2 more Gate 1 repeats, to give H5 a usable test. A design
+More repeats (10, as proposed). A Gate 1 variant where mlock stays under pressure (a hog the
+kernel does not kill), so H5 compares against mlock *under* pressure, not its baseline. A design
 that does not saturate kill rates (vary hog size or timing), so H3's kill-rate falsifier can
 be applied. `vm.oom_dump_tasks=0`, to attribute every kill. Mode B on all oomd cells. And a
 second kernel/systemd version, because oomd's behaviour is version-dependent.

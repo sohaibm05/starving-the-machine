@@ -1,0 +1,104 @@
+overcommit=1 swap=0
+==================================================================
+[gate1_premise.sh] Running Gate 1 Premise Trials: mode=mmap (repeats=2, fixed hog=3000 MB, duration=30s)
+[gate1_premise.sh] Trial 1/2 for mode=mmap...
+[gate1_premise.sh] Sampling steady baseline (5s)...
+[gate1_premise.sh] Applying fixed 3000 MB memory pressure for 30s...
+[gate1_premise.sh] hog(238805) outcome: survived_to_timeout (rc=0)
+[gate1_premise.sh] Trial 2/2 for mode=mmap...
+[gate1_premise.sh] Applying fixed 3000 MB memory pressure for 30s...
+[gate1_premise.sh] hog(239030) outcome: survived_to_timeout (rc=0)
+{
+  "load_mode": "mmap",
+  "repeats": 2,
+  "survived": true,
+  "pid_per_run": [
+    238746,
+    239006
+  ],
+  "samples_per_run": [
+    53,
+    59
+  ],
+  "median_tokens_per_sec": 0.0,
+  "min_tokens_per_sec": 0.0,
+  "initial_VmRSS_kB": 1206756,
+  "min_VmRSS_kB": 407246,
+  "VmRSS_shrink_kB": 799510,
+  "RssFile_shrink_kB": 799528,
+  "max_VmLck_kB": 0,
+  "initial_oom_score": 867,
+  "min_oom_score": 734,
+  "oom_score_drop": 133,
+  "cgroup_pgscan_delta": 1794743,
+  "cgroup_pgmajfault_delta": 672,
+  "proc_majflt_delta": 652,
+  "max_psi_some_avg10": 21.36,
+  "max_psi_full_avg10": 20.66
+}
+==================================================================
+[gate1_premise.sh] Running Gate 1 Premise Trials: mode=mlock (repeats=2, fixed hog=3000 MB, duration=30s)
+[gate1_premise.sh] Trial 1/2 for mode=mlock...
+[gate1_premise.sh] Sampling steady baseline (5s)...
+[gate1_premise.sh] Applying fixed 3000 MB memory pressure for 30s...
+overcommit=1 swap=0
+==================================================================
+[gate1_premise.sh] Running Gate 1 Premise Trials: mode=mlock (repeats=2, fixed hog=3000 MB, duration=30s)
+[gate1_premise.sh] Trial 1/2 for mode=mlock...
+[gate1_premise.sh] Sampling steady baseline (5s)...
+[gate1_premise.sh] Applying fixed 3000 MB memory pressure for 30s...
+./llm/gate1_premise.sh: line 178: 239781 Killed                     "${REPO_ROOT}/attacker/hog_single" "${mb}" "${dur}"
+[gate1_premise.sh] hog(239781) outcome: oom_killed (rc=137)
+[gate1_premise.sh] Trial 2/2 for mode=mlock...
+[gate1_premise.sh] Applying fixed 3000 MB memory pressure for 30s...
+./llm/gate1_premise.sh: line 178: 239843 Killed                     "${REPO_ROOT}/attacker/hog_single" "${mb}" "${dur}"
+[gate1_premise.sh] hog(239843) outcome: oom_killed (rc=137)
+{
+  "load_mode": "mlock",
+  "repeats": 2,
+  "survived": true,
+  "pid_per_run": [
+    239695,
+    239819
+  ],
+  "samples_per_run": [
+    35,
+    46
+  ],
+  "median_tokens_per_sec": 12.62,
+  "min_tokens_per_sec": 4.88,
+  "initial_VmRSS_kB": 1206654,
+  "min_VmRSS_kB": 1200526,
+  "VmRSS_shrink_kB": 6128,
+  "RssFile_shrink_kB": 6156,
+  "max_VmLck_kB": 1085328,
+  "initial_oom_score": 867,
+  "min_oom_score": 866,
+  "oom_score_drop": 1,
+  "cgroup_pgscan_delta": 11878,
+  "cgroup_pgmajfault_delta": 100,
+  "proc_majflt_delta": 78,
+  "max_psi_some_avg10": 0.0,
+  "max_psi_full_avg10": 0.0
+}
+# Gate 1 Premise Verification Report
+
+| Metric (Median across 2 repeats) | `mmap` Mode | `mlock` Mode | Expected Direction / Threshold |
+| --- | --- | --- | --- |
+| Survived Trial | `True` | `True` | — |
+| Median `tokens/sec` | `0.0` | `12.62` | `mmap <= 0.85 * mlock` (H5) |
+| Min `tokens/sec` | `0.0` | `4.88` | `mmap < mlock` (includes `0.0` stalls) |
+| Initial `VmRSS` (kB) | `1206756` | `1206654` | Comparable initial footprint |
+| `VmRSS` Shrink (kB) | `799510` | `6128` | `mmap >> mlock` |
+| `RssFile` Shrink (kB) | `799528` | `6156` | `>= 20%` (or `>= 100 MB`) evicted in `mmap` |
+| Max `VmLck` (kB) | `0` | `1085328` | `>= 80%` of model weights (`1091133` kB) pinned in `mlock` |
+| `oom_score` Drop | `133` | `1` | Reclaim lowers `mmap` badness (`>= 50`) |
+| Cgroup `pgscan` Delta | `1794743` | `11878` | Higher in `mmap` (exposes to `oomd`) |
+
+## Gate 1 Verdict
+- **Clean-page reclaim & badness shift (`mmap`):** `PASS`
+- **`mlock` pins weights (`VmLck` verified):** `PASS`
+- **Throughput degradation (`mmap` vs `mlock`):** `PASS`
+- **Testable Hypothesis (H1–H5):** Clean-page reclaim lowers `oom_score` in `mmap` while raising cgroup `pgscan`, whereas `mlock` inverts both signals across score-based vs PSI/reclaim-based managers.
+
+gate1x-done rc=0 swap=1

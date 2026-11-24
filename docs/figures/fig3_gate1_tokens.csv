@@ -2,8 +2,12 @@ mode,repeat,median_tps
 mmap,1,0.67
 mmap,2,0.41
 mmap,3,0.54
+mmap,4,0.0
+mmap,5,0.0
 mlock,1,14.81
 mlock,2,15.17
 mlock,3,15.16
+mlock,4,13.46
+mlock,5,11.79
 mmap,baseline,12.16
 mlock,baseline,16.5

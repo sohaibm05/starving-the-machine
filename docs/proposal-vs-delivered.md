@@ -12,7 +12,7 @@ as proposed · ◐ done differently or partly · ✗ not done. Every "differentl
 | H2 — managers differ in how easily they are steered | ◐ **INCONCLUSIVE** | victim rates do not separate (gap 0.047). The difference is *who decides*: oomd made its own kills only with swap on and user.slice monitored |
 | H3 — mlock inverts across managers | ◐ **INCONCLUSIVE** | kill rate saturated by attack × swap, so the falsifier (a kill-rate test) cannot resolve it; both signal halves measured (oom_score 866 vs 716, pgscan 27k vs 630k) |
 | H4 — no single protection defends against all three | ✅ **SUPPORTED** | memory_min and mlock fail 5/5 in every many/off cell; oom_score_adj keeps the LLM alive but nothing contains the attack |
-| H5 — reclaim lowers tok/s vs mlock | ◐ **INCONCLUSIVE** | huge effect (0.54 vs 15.16 tok/s, complete separation), but 3 vs 3 repeats cannot reach p < 0.05 (floor 0.10); grid sign test p = 0.0225 is secondary |
+| H5 — reclaim lowers tok/s vs mlock | ✅ **SUPPORTED** | Gate 1, 5 vs 5: mmap 0.41 vs mlock 14.81 tok/s median, complete separation, exact Mann-Whitney p = 0.0079; grid sign test p = 0.0225 secondary. The mlock side is its baseline (the hog was killed in every mlock trial) |
 
 ## Experimental design
 
@@ -62,6 +62,6 @@ as proposed · ◐ done differently or partly · ✗ not done. Every "differentl
 | 10 repeats per cell | ✗ → 5 | time; CIs are wide and reported |
 | "Striking demo (hog survives, LLM dies mid-inference)" reproducible on command | ◐ | `sohaibs-journal/demo-script.md` storyboard + `harness/run.sh` single cell; not yet recorded [PENDING: authors] |
 | `bench_protections.sh` per-protection latency benchmark | ✗ | never run; per-protection tok/s comes from the grid's `tokens_per_sec` |
-| H5 at p < 0.05 | ✗ | 2 more Gate 1 repeats per mode would allow p = 0.0079 (command in `docs/overnight-log.md`) |
+| H5 at p < 0.05 | ✅ (late) | 2 more Gate 1 repeats per mode run on Nov 24 (`results/gate1_extra/`): p = 0.0079 |
 | Mode B across all oomd cells | ◐ | 2 cells × 5 only |
 | Clean attribution of every LLM kill | ◐ | 13 + 3 rows `killer=unknown`; fix (`vm.oom_dump_tasks=0`) identified, not applied |
