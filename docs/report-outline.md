@@ -71,8 +71,8 @@ still to come.
 | **H5** — reclaim lowers tokens/sec vs the mlock baseline | **SUPPORTED** | Gate 1, 5 vs 5 repeats (`results/gate1` + `results/gate1_extra`): mmap median 0.41 vs mlock 14.81 tok/s, every mmap run below every mlock run, exact MWU p = 0.0079; grid paired ratio test p = 0.0225 (11 vs 2). mlock side = its baseline (hog killed) |
 
 - **H2 in killer terms** (`grid_v3-analysis.md` §3): kernel arm — kernel 55 / watchdog 1;
-  earlyoom arm — earlyoom 62 / kernel 7 / unknown 1; oomd arm —
-  kernel 108 / **oomd 48** / watchdog 3 / unknown 8. oomd itself killed only with swap=on
+  earlyoom arm — earlyoom 62 / kernel 8; oomd arm —
+  kernel 116 / **oomd 48** / watchdog 3 (0 unknown after the re-runs). oomd itself killed only with swap=on
   *and* topology=both; every attributed swap=off oomd-arm kill was the kernel backstop or the
   watchdog. Topology flips the killer (kernel 25 → oomd 23 in the five swap=on pairs) while the
   victim stays the attacker, and changed the LLM-kill rate in 0 of 15 measured pairs.
@@ -187,8 +187,8 @@ still to come.
    respawning hog triggers one per child, so the LLM's line is overwritten within seconds;
    journald also logged "Missed N kernel messages" 149 times. They are mmap cells where the LLM
    dies in the OOM storm. A live kernel-log capture (grid_v6) attributed all 15 LLM deaths in the
-   3 worst cells; 9 unknown rows remain, all in `avoid` cells not re-run. They count as LLM deaths
-   and change no verdict.
+   3 worst cells, and grid_v7/v8 the remaining `avoid` cells: 0 unknown rows are left. They
+   always counted as LLM deaths and changed no verdict.
 8. **"Why cross-user, and why not root?"** A same-user attacker could just `kill -9` the LLM,
    so the OOM angle only matters cross-user; the attacker has no sudo or capabilities and runs
    in user.slice (`harness/setup_attacker.sh`). Gate 1 used a root hog, but only to verify the

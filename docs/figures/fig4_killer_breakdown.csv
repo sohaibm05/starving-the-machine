@@ -1,4 +1,4 @@
 manager_arm,kernel,earlyoom,oomd,watchdog,unknown
 kernel,55,0,0,1,0
-earlyoom,7,62,0,0,1
-oomd,108,0,48,3,8
+earlyoom,8,62,0,0,0
+oomd,116,0,48,3,0

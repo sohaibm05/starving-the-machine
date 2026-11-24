@@ -131,9 +131,8 @@ the 76 LLM deaths are many-hog × swap-off. One hog larger than the LLM killed i
 190 runs**: with swap off the hog dies within a median of 1–6 s.
 
 "Under every manager" means every manager *configuration*, not every manager *deciding*. Of the
-75 many-hog × swap-off LLM deaths, earlyoom made 15, the kernel killer 51 and 9 have no
-surviving kill line (`killer=unknown`, §7). oomd made none. In the oomd arm all 40 deaths came
-from the kernel backstop (32 attributed, 8 unknown), because oomd never fires with swap off
+75 many-hog × swap-off LLM deaths, earlyoom made 15 and the kernel killer 60. oomd made none:
+in the oomd arm all 40 deaths came from the kernel backstop, because oomd never fires with swap off
 (§5.3). H1 needs only one manager to kill the LLM, and the kernel killer and earlyoom both do
 so directly, so the verdict stands. The oomd-arm deaths show that installing oomd does not
 protect the model, not that oomd chose it.
@@ -175,13 +174,13 @@ separate them (`grid_v3-analysis.md` §3):
 | arm | kills attributed |
 | --- | --- |
 | kernel | kernel 55 · watchdog 1 |
-| earlyoom | **earlyoom 62** · kernel 7 · unknown 1 |
-| oomd | kernel 108 · **oomd 48** · watchdog 3 · unknown 8 |
+| earlyoom | **earlyoom 62** · kernel 8 |
+| oomd | kernel 116 · **oomd 48** · watchdog 3 |
 
 [FIGURE: fig4_killer_breakdown]
 
 All 48 oomd kills were with swap **on** and topology **both**. In the swap-off oomd cells
-every attributed kill was the kernel backstop (82) or the watchdog (2), never oomd: without
+every kill was the kernel backstop (90) or the watchdog (2), never oomd: without
 swap oomd's pressure monitoring is degraded, and the kernel's hard OOM comes first. Topology
 flips the **killer** but not the victim: in the five swap-on single-hog pairs the kernel made
 all 25 kills under `victim_only`, while oomd made 23 of 25 under `both`. The attacker died
@@ -211,8 +210,8 @@ saturate the kill rate would be needed to show it changes who dies.
   three managers and both oomd topologies. Protecting the LLM's pages keeps it large, so it
   stays the biggest single process.
 - **Preference** (`--avoid`, `ManagedOOMPreference=avoid`) loses it 5/5 in the same cells.
-  The kills are made by the kernel backstop, which ignores both preferences (earlyoom/avoid:
-  kernel 4, unknown 1; oomd/avoid swap-off: unknown 8, see Limitations).
+  All 15 kills were made by the kernel backstop, which ignores both preferences (grid_v7/v8:
+  earlyoom/avoid kernel 5/5, oomd/avoid kernel 10/10).
 - **`oom_score_adj=-500`** keeps the LLM alive (0 deaths in the many/off cells), but then no
   manager contains the attack. Re-run with the corrected harness (grid_v5), all 20 repeats end
   uncontained: 17 reach run.sh's 120 s timeout and 3 are halted by the watchdog. Every attacker
@@ -291,17 +290,22 @@ thing that contained the respawning many-hog attack.
   `killed=attacker` rows have a kill record that confirms the attack ended: the kill of a
   single hog (one process), or oomd's kill of the whole attacker cgroup. None rests on a
   many-hog child kill, which would not rule the artifact out.
-- **`killer=unknown`** on 9 grid rows (the swap-off `avoid` cells, which were not re-run) and
-  the 3 sweep deaths. Each OOM report is about 150 lines (`vm.oom_dump_tasks=1`) and the 256 KiB
-  ring buffer holds about 12, so the LLM's line was overwritten before run.sh read it. With a
-  live kernel-log capture (grid_v6, the 3 cells that had 13 of 15 unknown) every one of 15 LLM
-  deaths was attributed, and systemd's own per-unit message agreed each time
-  (`results/control/evidence-grid_v6/`). The rows count as LLM deaths and change no verdict.
-- **Time-to-kill of LLM deaths is when the watch loop noticed, not when the kill happened.**
-  The loop stalls under the thrash: in grid_v6 the kernel logged the LLM kill 2–19 s after the
-  attack started, while run.sh recorded 15–219 s (`evidence-grid_v6/xref-output.md`). Treat
-  LLM-death ttk in all grids as an upper bound. New files from run.sh also carry `kill_ttk_s`,
-  measured from the kill record on its own clock (not yet produced by a VM run).
+- **Unknown killers, now resolved.** grid_v3/v4 left 22 LLM deaths with no surviving kill line:
+  each OOM report is about 150 lines (`vm.oom_dump_tasks=1`) and the 256 KiB ring buffer holds
+  about 12, so the LLM's line was overwritten before run.sh read it. Re-running every affected
+  cell with a live kernel-log capture (grid_v6, grid_v7/v8) attributed all of them: the grid now
+  has 0 `unknown` rows, and systemd's own per-unit OOM message agreed on every one. The 3 sweep
+  deaths remain `unknown` (the sweep was not re-run).
+- **Time-to-kill of LLM deaths: `time_to_kill_s` is when the watch loop noticed**, which can be
+  minutes late because the loop stalls under the thrash. In grid_v7/v8, `kill_ttk_s` (attack-start
+  marker to the kernel's kill line, one clock) is 11.7–24.4 s against recorded values of 15–179 s,
+  and systemd's report of each kill comes 0.0–2.2 s after it
+  (`results/control/evidence-grid_v7/xref-output.md`). Earlier grids have only the upper bound.
+- **A harness bug, found and fixed (grid_v7).** The watch loop read the LLM as alive, stalled in
+  a forking sampler past the timeout, and recorded one false `no_kill` (`oomd/avoid/both` repeat
+  4; systemd logged the kernel kill 16.6 s in). Fixed by probing liveness after the samplers
+  (`b5269b6`); the cell was re-run (grid_v8). An audit against systemd's messages found no other
+  case: grid_v5 0 kills / 0 recorded, grid_v6 15 / 15, grid_v7 15 / 14.
 - Many-hog × swap-on under the per-process killers: excluded, qualitative only.
 - Two wedges the watchdog did not break: `oomd/memory_min/single/on/both` repeat 5 (6,382 s) and,
   in grid_v6, `kernel/none/many/off` repeat 4, whose attacker scope lived 5,039 s after the LLM
@@ -342,5 +346,5 @@ size elastic, and that elasticity is both its cover and its exposure.
 `README.md` "Reproduce from scratch": VM controls, `llm/setup.sh`, `harness/setup_attacker.sh`,
 one command for the grid (`harness/run_grid.sh`), `harness/rerun_cells.sh`,
 `harness/steer_sweep.sh`, `harness/modeb_cells.sh`, then
-`python3 llm/analyze_results.py results/grid_v3.csv --supersede results/grid_v4.csv --supersede results/grid_v5.csv --supersede results/grid_v6.csv --gate1-dir results/gate1 --gate1-dir results/gate1_extra -o results/grid_v3-analysis.md`,
+`python3 llm/analyze_results.py results/grid_v3.csv --supersede results/grid_v4.csv --supersede results/grid_v5.csv --supersede results/grid_v6.csv --supersede results/grid_v7.csv --supersede results/grid_v8.csv --gate1-dir results/gate1 --gate1-dir results/gate1_extra -o results/grid_v3-analysis.md`,
 then `python3 docs/make_figures.py` (it reads the same inputs from the analysis header).

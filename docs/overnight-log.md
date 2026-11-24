@@ -280,3 +280,14 @@ script (`xref.py` → `xref-output.md`). Written up in `results/control/killer-a
   killer-attribution is withdrawn; analysis caveat added; report Limitations updated.
 - Side finding: a second watchdog-proof wedge (kernel/none/many/off repeat 4, scope lived
   5,039 s after the LLM died).
+
+### grid_v7 + grid_v8 (2026-11-24 10:28–12:00)
+- grid_v7: the 3 swap-off `avoid` cells (last 9 unknowns) with the round-3 harness. 14 LLM
+  deaths, all `kernel`; `kill_ttk_s` first real use: 11.7–24.4 s, within 0–2.2 s of systemd's own
+  timing (marker-based check, `evidence-grid_v7/xref-output.md`). **Grid-wide unknown: 0.**
+- Bug found by the check-up: repeat 4 of oomd/avoid/both was a false `no_kill` (stale liveness
+  after a stall in forking samplers). Fixed `b5269b6`; audited v5/v6/v7 against systemd (only
+  that row); cell re-run as grid_v8 (5/5 LLM, kernel), superseding grid_v7's rows for it.
+- **Claim weakened:** grid_v6's "kernel logged the kill 2–19 s in" used the watchdog log for the
+  attack start, which grid_v7 shows can be ~20 s late → "roughly 2–40 s". The conclusion (recorded
+  ttk far later than the kill in 10/15 rows) stands.

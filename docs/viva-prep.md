@@ -63,7 +63,7 @@ served 0 tok/s.
 Their *victim* rates did not separate (gap 0.047, overlapping CIs), so the falsifier as written
 cannot be claimed either way. Who made the kill did differ, sharply: oomd made 48 kills, all
 with swap on and user.slice monitored. Every attributed swap-off oomd-arm kill was the kernel
-backstop (82) or the watchdog (2). earlyoom made 62 of its arm's 70 kills
+backstop (90) or the watchdog (2). earlyoom made 62 of its arm's 70 kills
 (`results/grid_v3-analysis.md` §3).
 
 **9. Why is H3 inconclusive if mlock clearly changes both signals?**
@@ -120,8 +120,8 @@ holds about 12, and the respawning hog triggers one per child, so the LLM's line
 within seconds; journald also logged "Missed N kernel messages" 149 times. The dmesg fallback
 recovered only 2 of 15 (`evidence-grid_v4/ring-buffer.txt`). The fix was to capture the kernel
 log *live* during the run: in the re-run (grid_v6) all 15 LLM deaths were attributed, and
-systemd's own per-unit messages agreed every time. 9 unknown rows remain, all in `avoid` cells
-we did not re-run. They still count as LLM deaths.
+systemd's own per-unit messages agreed every time; grid_v7/v8 did the same for the `avoid` cells,
+so no unknown rows remain. They still count as LLM deaths.
 
 **16. What is the watchdog, and doesn't it bias results?**
 `harness/watchdog.sh` runs in system.slice and kills any attacker scope older than the cap

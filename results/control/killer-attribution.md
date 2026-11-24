@@ -258,8 +258,9 @@ journals were not kept). The Phase 2 re-run of these cells, with the dmesg fallb
 
 **Weakened (grid_v6, 2026-11-24): the "dies late" timing does not hold.** The 13–129 s above is
 run.sh's *recorded* time-to-kill, which is when its stalled watch loop noticed the death. In
-grid_v6 the kernel logged the mmap LLM's kill **2–19 s** after the attack started
-(`evidence-grid_v6/xref-output.md`), as early as the mlock LLMs. So the timing argument for why
+grid_v6 the kernel logged the mmap LLM's kill roughly 2–40 s after the attack started (the
+2–19 s first quoted used the watchdog log for the start, which grid_v7 showed can be ~20 s late;
+grid_v7's marker-based `kill_ttk_s` puts these kills at 11.7–24.4 s), as early as the mlock LLMs. So the timing argument for why
 only mmap cells lost their lines is withdrawn. Whether the kernel kills more hog children
 before the mmap LLM than before the mlock one (a lower score means a later pick) is untested.
 The ring-buffer overrun remains the measured cause of the lost lines.
@@ -313,6 +314,32 @@ Two side findings. (1) The `memory.events oom_kill` counter that run.sh polls (6
 per-unit message above has no such race, so run.sh now also reads the LLM unit's journal, and
 parse_kills turns that message into a kill record (commit `17f02ec`, after grid_v6). (2) The
 recorded time-to-kill of these LLM deaths (15–219 s) is when the stalled loop noticed; the
-logged kills came 2–19 s after the attack started. run.sh now also writes `kill_ttk_s` (attack start to
+logged kills came roughly 2–40 s after the attack started (see grid_v7 below for exact values).
+run.sh now also writes `kill_ttk_s` (attack start to
 the kill record, on that record's own clock: a start marker in the kernel log, or wall clock),
 and leaves `time_to_kill_s` meaning "when the loop noticed" in every file.
+
+**grid_v7 + grid_v8 (2026-11-24): the last unknowns closed, `kill_ttk_s` validated, one harness
+bug found and fixed.** grid_v7 re-ran the three swap-off `avoid` cells (which held the last 9
+`unknown` rows) with the live kernel-log capture and systemd's per-unit verdict: **14 LLM deaths,
+14 attributed `kernel`, 0 unknown**. Under `avoid` every LLM death was the kernel backstop (earlyoom
+5/5, oomd 10/10): neither preference touches the kernel's choice. The grid now has **0** `unknown`
+rows (from 22).
+
+*`kill_ttk_s` checked against an independent clock.* run.sh writes a `starving-attack-start` line
+into the kernel log just before launching the attacker; journald stores it, like systemd's
+"kernel OOM killer killed some processes in this unit" line, with a wall-clock time. For all 19
+LLM deaths in grid_v7/v8, systemd's report comes **0.0–2.2 s after** the kernel kill that
+`kill_ttk_s` measures (11.7–24.4 s), as it should (`evidence-grid_v7/xref-output.md`). The loop's
+`time_to_kill_s` for the same rows was 15–179 s.
+
+*The bug.* grid_v7 `oomd/avoid/both` repeat 4 was recorded `no_kill`, but systemd logged the kernel
+killing the LLM 16.6 s in. The watch loop had read the LLM as alive (`kill -0`), then forked (awk
+for pgscan, cat for oom_score), stalled past the 120 s timeout, and only then read the clock and
+declared `no_kill`. This came from the grid_v5 fix (clock read after the probes) combined with
+forks between the probe and the clock. Fixed in `b5269b6`: the forking samplers run first, then
+the builtin-only liveness probes back to back with the clock. The cell was re-run with the fix
+(grid_v8: 5/5 LLM deaths, all `kernel`), which supersedes grid_v7's rows for that cell. **Audit**
+of every run with the post-grid_v5 loop, comparing systemd's OOM messages for `starving-llm.service`
+with the recorded LLM deaths: grid_v5 0 vs 0, grid_v6 15 vs 15, grid_v7 15 vs 14. This was the
+only affected row.

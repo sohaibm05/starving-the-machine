@@ -1,0 +1,32 @@
+[rerun_cells.sh] 1 cell(s) selected:
+    oomd      avoid          many    off   both
+[grid_lib] livelock watchdog armed (system.slice).
+[grid_lib] cell oomd,avoid,many,off,both — have 0, running 5 more
+[run.sh] --- cell oomd/avoid/many/swap=off/topo=both repeat 1/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=19.9 (kmsg clock); the loop noticed at 72s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=72s base_tps=10.61 tps=11.46 pgscanΔ=0 valid=1
+[run.sh] --- cell oomd/avoid/many/swap=off/topo=both repeat 2/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=13.4 (kmsg clock); the loop noticed at 34s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=34s base_tps=9.68 tps=9.31 pgscanΔ=1076785 valid=1
+[run.sh] --- cell oomd/avoid/many/swap=off/topo=both repeat 3/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=11.7 (kmsg clock); the loop noticed at 21s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=21s base_tps=15.63 tps=10.05 pgscanΔ=1126567 valid=1
+[run.sh] --- cell oomd/avoid/many/swap=off/topo=both repeat 4/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=15.8 (kmsg clock); the loop noticed at 55s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=55s base_tps=14.07 tps=13.26 pgscanΔ=861127 valid=1
+[run.sh] --- cell oomd/avoid/many/swap=off/topo=both repeat 5/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=12.1 (kmsg clock); the loop noticed at 23s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=23s base_tps=12.83 tps=11.11 pgscanΔ=766295 valid=1
+[run.sh] appended 5 row(s) to /opt/starving-results/grid_v8.csv
+[rerun_cells.sh] done -> /opt/starving-results/grid_v8.csv
+[rerun_cells.sh] analyse with: python3 /tmp/track-a/llm/analyze_results.py results/grid_v3.csv --supersede /opt/starving-results/grid_v8.csv

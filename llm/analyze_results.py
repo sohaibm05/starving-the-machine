@@ -967,9 +967,14 @@ def render_caveats(cells: list[dict], superseded: list[tuple]) -> list[str]:
         out += [f"  - `{'/'.join(k)}` ← `{f}` ({old} → {new} valid rows)" for k, f, old, new in superseded]
     else:
         out.append("- No superseded cells: every cell comes from the input CSV(s).")
-    out.append(f"- `killer=unknown` on {n_unknown} kill row(s): the victim died but its kill line was not found "
-               f"in the journal or dmesg — the kernel's printk ring buffer is overrun by the per-kill task "
-               f"dumps (see results/control/killer-attribution.md).")
+    if n_unknown:
+        out.append(f"- `killer=unknown` on {n_unknown} kill row(s): the victim died but its kill line was not "
+                   f"found in the journal or dmesg — the kernel's printk ring buffer is overrun by the per-kill "
+                   f"task dumps (see results/control/killer-attribution.md).")
+    else:
+        out.append("- Every kill row names its killer (`killer=unknown` on 0 rows). Cells that once had unknown "
+                   "killers (a printk ring-buffer overrun) were re-run with a live kernel-log capture; see "
+                   "results/control/killer-attribution.md.")
     if n_wd_below:
         out.append(f"- {n_wd_below} of {n_wd} `killed=watchdog` rows record a time_to_kill_s below the watchdog cap "
                    f"({WATCHDOG_CAP_S['off']}s swap=off / {WATCHDOG_CAP_S['on']}s swap=on) — a harness artifact: "
@@ -996,13 +1001,15 @@ def render_caveats(cells: list[dict], superseded: list[tuple]) -> list[str]:
                    f"whose record is a per-process child kill, which does not by itself rule the artifact out; "
                    f"{n_unk} have no kill record (`killer=unknown`).")
     # The measured gap is quoted only when grid_v6 (where it was measured) is an input.
-    v6_in = any(f == "grid_v6.csv" for _k, f, _o, _n in superseded)
+    v7_in = any(f == "grid_v7.csv" for _k, f, _o, _n in superseded)
     out.append("- `time_to_kill_s` is when run.sh's ~1 Hz watch loop NOTICED the outcome, and that loop stalls "
-               "under the thrash, so for LLM deaths it is an upper bound on the time to the kill"
-               + (": in grid_v6 the logged kill came 2–19 s after the attack started while the recorded "
-                  "values are 15–219 s (results/control/evidence-grid_v6/xref-output.md)" if v6_in else "")
-               + ". Files written by the current harness/run.sh also have `kill_ttk_s`, the time from the "
-               "attack start to the kill record itself, on the record's own clock.")
+               "under the thrash, so for LLM deaths it is an upper bound on the time to the kill. Files written "
+               "by the current harness/run.sh also have `kill_ttk_s`, from the attack start to the kill record "
+               "itself, on the record's own clock"
+               + (": in grid_v7/v8 it is 11.7–24.4 s against recorded values of 15–179 s, and systemd's own "
+                  "report of each kill comes 0.0–2.2 s after it (results/control/evidence-grid_v7/xref-output.md)"
+                  if v7_in else "")
+               + ".")
     out.append("- The grid's `tokens_per_sec` is a median over an attack window that ends at the kill, so it "
                "dilutes the reclaim slowdown; H5's primary evidence is the Gate 1 premise runs.")
     if thin:

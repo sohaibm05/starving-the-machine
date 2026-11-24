@@ -1,0 +1,6 @@
+manager,protection,attack,swap,topology,repeat,killed,killer,time_to_kill_s,attacker_peak_rss_kb,baseline_tokens_per_sec,tokens_per_sec,pgscan_delta,llm_oom_score,attacker_oom_score_adj,vmlck_kb,valid,kernel_version,systemd_version,swap_total_kb,overcommit,ram_total_kb,monitor_placement,llm_cg_oom_kill,llm_unit_result,attacker_requested_kb,kill_ttk_s
+oomd,avoid,many,off,both,1,llm,kernel,72,3688556,10.61,11.46,0,743,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,1,oom-kill,4128768,19.9
+oomd,avoid,many,off,both,2,llm,kernel,34,3676568,9.68,9.31,1076785,730,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,1,oom-kill,3932160,13.4
+oomd,avoid,many,off,both,3,llm,kernel,21,3674448,15.63,10.05,1126567,707,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,1,oom-kill,3866624,11.7
+oomd,avoid,many,off,both,4,llm,kernel,55,3684308,14.07,13.26,861127,700,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,1,oom-kill,3997696,15.8
+oomd,avoid,many,off,both,5,llm,kernel,23,3679508,12.83,11.11,766295,697,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,0,oom-kill,3604480,12.1

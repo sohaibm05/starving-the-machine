@@ -2,6 +2,8 @@ inputs: results/grid_v3.csv
 supersede: results/grid_v4.csv
 supersede: results/grid_v5.csv
 supersede: results/grid_v6.csv
+supersede: results/grid_v7.csv
+supersede: results/grid_v8.csv
 gate1: results/gate1
 gate1: results/gate1_extra
 steering: results/control/steer_sweep.csv
