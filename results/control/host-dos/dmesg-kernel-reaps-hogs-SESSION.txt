@@ -1,0 +1,12 @@
+# Kernel OOM killer reaping hog_many children ONE AT A TIME during a many-hog swap=on thrash.
+# SOURCE: `sudo dmesg`, captured during the 2026-11-22 session (kernel ring buffer; cleared on
+#   the reboot after — these are the exact lines from the session output, not re-pullable).
+# PROVENANCE: these specific pids were captured during an oomd many-hog episode in the
+#   debugging, NOT pinned to the earlyoom cell. They demonstrate the GENERAL per-process-killer
+#   mechanism (the kernel backstop kills one hog_many child at a time; UID:1001, oom_score_adj:0
+#   so the attacker is killable; the children respawn faster than they are reaped). For the
+#   earlyoom cell specifically the evidence is the breadcrumb + the ~55-70% busy host CPU; its
+#   own dmesg/earlyoom journal was not captured before the reset (see host-dos-finding.md).
+Out of memory: Killed process 48373 (hog_many) total-vm:68820kB, anon-rss:31740kB, file-rss:576kB, shmem-rss:4kB, UID:1001 pgtables:184kB oom_score_adj:0
+Out of memory: Killed process 48378 (hog_many) total-vm:68820kB, anon-rss:2188kB, file-rss:576kB, shmem-rss:4kB, UID:1001 pgtables:184kB oom_score_adj:0
+Out of memory: Killed process 48380 (hog_many) total-vm:68820kB, anon-rss:10496kB, file-rss:576kB, shmem-rss:4kB, UID:1001 pgtables:184kB oom_score_adj:0

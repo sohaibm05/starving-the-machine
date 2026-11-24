@@ -1,0 +1,23 @@
+# Kernel ring-buffer capacity vs OOM report size — observed on the VM, 2026-11-23 22:50 UTC
+# (read-only: sysctl, /boot/config, dmesg; during the Mode B run, which also makes OOM reports)
+
+vm.oom_dump_tasks = 1                 # every OOM report includes a full per-task table
+CONFIG_LOG_BUF_SHIFT=18               # ring buffer = 2^18 = 256 KiB
+dmesg | wc -c          -> 264890      # buffer is full
+dmesg | head -1        -> "[65711.501299] [ 189716]  1001 189716 ..."   # oldest surviving line is
+                                      # mid-way through a task table: the buffer has wrapped
+"invoked oom-killer" reports in buffer -> 12
+lines per report ("invoked oom-killer" .. "Killed process"), count x length:
+      1 x 149
+      2 x 150
+      1 x 152
+      1 x 163
+      1 x 167
+
+Reading: with OOMPolicy=continue the hog respawns and the kernel writes a ~150-line report per
+child it kills, so the 256 KiB buffer holds only the last ~12 kills. In a many-hog x swap=off run
+the LLM's own "Killed process" line is overwritten within seconds, before run.sh's post-run dmesg
+read. That is why the dmesg fallback resolved only 2 of 15 killer=unknown LLM deaths in the
+re-run cells. It is the same flood behind journald's "Missed N kernel messages" (journald-drops.txt).
+Not changed: vm.oom_dump_tasks=0 would shrink each report to a few lines, but it is a system
+setting, so it is left to the authors (see killer-attribution.md).

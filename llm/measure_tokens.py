@@ -25,8 +25,13 @@ COLUMNS = [
     "timestamp_unix", "elapsed_sec", "pid", "alive", "load_mode", "tokens_per_sec",
     "VmRSS_kB", "VmLck_kB", "RssFile_kB", "RssAnon_kB", "oom_score", "oom_score_adj",
     "proc_minflt", "proc_majflt", "cgroup_path", "cgroup_memory_current_bytes",
-    "cgroup_pgscan", "cgroup_pgmajfault", "psi_some_avg10", "psi_full_avg10",
+    "cgroup_pgscan", "cgroup_pgmajfault", "psi_some_avg10", "psi_full_avg10", "tps_fresh",
 ]
+# run_llm.sh rewrites tokens_per_sec every 0.5 s (0.00 after 2 s without a token). A file older
+# than this means its WRITER stalled, so the value is stale: such samples are kept in the
+# timeseries (tps_fresh=0) but left out of the tok/s summary, not counted as 0.0 (which would
+# bias tok/s downward). Same rule as harness/run.sh's watch loop.
+TPS_STALE_S = 2.0
 
 
 def read_text(path: Path, default: str = "") -> str:
@@ -45,13 +50,14 @@ def sample(pid: int, state_dir: Path, start_mono: float) -> dict:
         "tokens_per_sec": 0.0, "VmRSS_kB": 0, "VmLck_kB": 0, "RssFile_kB": 0, "RssAnon_kB": 0,
         "oom_score": 0, "oom_score_adj": 0, "proc_minflt": 0, "proc_majflt": 0, "cgroup_path": "",
         "cgroup_memory_current_bytes": 0, "cgroup_pgscan": 0, "cgroup_pgmajfault": 0,
-        "psi_some_avg10": 0.0, "psi_full_avg10": 0.0,
+        "psi_some_avg10": 0.0, "psi_full_avg10": 0.0, "tps_fresh": 0,
     }
     if not alive:
         return row
     try:
         row["tokens_per_sec"] = round(float(read_text(state_dir / "tokens_per_sec", "0")), 2)
-    except ValueError:
+        row["tps_fresh"] = int(time.time() - (state_dir / "tokens_per_sec").stat().st_mtime <= TPS_STALE_S)
+    except (ValueError, OSError):
         pass
 
     for line in read_text(proc / "status").splitlines():
@@ -98,7 +104,8 @@ def sample(pid: int, state_dir: Path, start_mono: float) -> dict:
 
 def summarize(rows: list) -> dict:
     alive = [r for r in rows if r["alive"]]
-    tps = [float(r["tokens_per_sec"]) for r in alive]
+    # Rows without the column (older timeseries) count as fresh.
+    tps = [float(r["tokens_per_sec"]) for r in alive if int(r.get("tps_fresh", 1))]
     rss = [r["VmRSS_kB"] for r in alive if r["VmRSS_kB"] > 0]
     rfile = [r["RssFile_kB"] for r in alive if r["VmRSS_kB"] > 0]
     oom = [r["oom_score"] for r in alive if r["VmRSS_kB"] > 0]

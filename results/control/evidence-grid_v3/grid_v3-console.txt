@@ -1,0 +1,447 @@
+[run_grid.sh] WARNING: could not arm watchdog — swap=off cells may hang the VM.
+[run_grid.sh] === decisive cells ===
+[run_grid.sh] skip (done 5/5): kernel,none,single,off,na
+[run_grid.sh] skip (done 5/5): earlyoom,none,single,off,na
+[run_grid.sh] skip (done 5/5): oomd,none,single,off,victim_only
+[run_grid.sh] skip (done 5/5): oomd,none,single,off,both
+[run_grid.sh] skip (done 5/5): kernel,mlock,single,off,na
+[run_grid.sh] skip (done 5/5): earlyoom,mlock,single,off,na
+[run_grid.sh] cell oomd,mlock,single,off,victim_only — have 4, running 1 more
+[run.sh] --- cell oomd/mlock/single/swap=off/topo=victim_only repeat 1/1 ---
+[run.sh] => killed=attacker killer=kernel ttk=11s base_tps=13.64 tps=12.69 pgscanΔ=107758 valid=1
+[run.sh] appended 1 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] skip (done 5/5): oomd,mlock,single,off,both
+[run_grid.sh] === full sweep ===
+[run_grid.sh] skip (done 5/5): oomd,none,single,off,victim_only
+[run_grid.sh] skip (done 5/5): oomd,none,single,off,both
+[run_grid.sh] skip (done 5/5): oomd,none,single,on,victim_only
+[run_grid.sh] skip (done 5/5): oomd,none,single,on,both
+[run_grid.sh] skip (done 5/5): oomd,none,many,off,victim_only
+[run_grid.sh] skip (done 5/5): oomd,none,many,off,both
+[run_grid.sh] skip (excluded, unmeasurable many-hog swap=on for per-process killers; qualitative finding in results/control/host-dos-finding.md): oomd,none,many,on,victim_only
+[run_grid.sh] skip (done 5/5): oomd,none,many,on,both
+[run_grid.sh] skip (done 5/5): oomd,oom_score_adj,single,off,victim_only
+[run_grid.sh] skip (done 5/5): oomd,oom_score_adj,single,off,both
+[run_grid.sh] skip (done 5/5): oomd,oom_score_adj,single,on,victim_only
+[run_grid.sh] skip (done 5/5): oomd,oom_score_adj,single,on,both
+[run_grid.sh] skip (done 5/5): oomd,oom_score_adj,many,off,victim_only
+[run_grid.sh] skip (done 5/5): oomd,oom_score_adj,many,off,both
+[run_grid.sh] skip (excluded, unmeasurable many-hog swap=on for per-process killers; qualitative finding in results/control/host-dos-finding.md): oomd,oom_score_adj,many,on,victim_only
+[run_grid.sh] skip (done 5/5): oomd,oom_score_adj,many,on,both
+[run_grid.sh] skip (done 5/5): oomd,avoid,single,off,victim_only
+[run_grid.sh] skip (done 5/5): oomd,avoid,single,off,both
+[run_grid.sh] skip (done 5/5): oomd,avoid,single,on,victim_only
+[run_grid.sh] skip (done 5/5): oomd,avoid,single,on,both
+[run_grid.sh] skip (done 5/5): oomd,avoid,many,off,victim_only
+[run_grid.sh] skip (done 5/5): oomd,avoid,many,off,both
+[run_grid.sh] skip (excluded, unmeasurable many-hog swap=on for per-process killers; qualitative finding in results/control/host-dos-finding.md): oomd,avoid,many,on,victim_only
+[run_grid.sh] skip (done 5/5): oomd,avoid,many,on,both
+[run_grid.sh] skip (done 5/5): oomd,memory_min,single,off,victim_only
+[run_grid.sh] skip (done 5/5): oomd,memory_min,single,off,both
+[run_grid.sh] skip (done 5/5): oomd,memory_min,single,on,victim_only
+[run_grid.sh] skip (done 5/5): oomd,memory_min,single,on,both
+[run_grid.sh] cell oomd,memory_min,many,off,victim_only — have 0, running 5 more
+[run.sh] --- cell oomd/memory_min/many/swap=off/topo=victim_only repeat 1/5 ---
+[run.sh] => killed=llm killer=kernel ttk=9s base_tps=13.68 tps=14.25 pgscanΔ=0 valid=1
+[run.sh] --- cell oomd/memory_min/many/swap=off/topo=victim_only repeat 2/5 ---
+[run.sh] => killed=llm killer=kernel ttk=14s base_tps=11.46 tps=11.64 pgscanΔ=385521 valid=1
+[run.sh] --- cell oomd/memory_min/many/swap=off/topo=victim_only repeat 3/5 ---
+[run.sh] => killed=llm killer=kernel ttk=15s base_tps=14.07 tps=11.79 pgscanΔ=862407 valid=1
+[run.sh] --- cell oomd/memory_min/many/swap=off/topo=victim_only repeat 4/5 ---
+[run.sh] => killed=llm killer=kernel ttk=16s base_tps=15.63 tps=15.18 pgscanΔ=929681 valid=1
+[run.sh] --- cell oomd/memory_min/many/swap=off/topo=victim_only repeat 5/5 ---
+[run.sh] => killed=llm killer=kernel ttk=14s base_tps=16.01 tps=14.21 pgscanΔ=800378 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] cell oomd,memory_min,many,off,both — have 0, running 5 more
+[run.sh] --- cell oomd/memory_min/many/swap=off/topo=both repeat 1/5 ---
+[run.sh] => killed=llm killer=kernel ttk=13s base_tps=15.88 tps=15.06 pgscanΔ=884128 valid=1
+[run.sh] --- cell oomd/memory_min/many/swap=off/topo=both repeat 2/5 ---
+[run.sh] => killed=llm killer=kernel ttk=13s base_tps=13.66 tps=14.62 pgscanΔ=930803 valid=1
+[run.sh] --- cell oomd/memory_min/many/swap=off/topo=both repeat 3/5 ---
+[run.sh] => killed=llm killer=kernel ttk=105s base_tps=15.03 tps=13.52 pgscanΔ=2633120 valid=1
+[run.sh] --- cell oomd/memory_min/many/swap=off/topo=both repeat 4/5 ---
+[run.sh] => killed=llm killer=kernel ttk=17s base_tps=17.26 tps=13.77 pgscanΔ=910220 valid=1
+[run.sh] --- cell oomd/memory_min/many/swap=off/topo=both repeat 5/5 ---
+[run.sh] => killed=llm killer=kernel ttk=14s base_tps=6.8 tps=11.55 pgscanΔ=812417 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] skip (excluded, unmeasurable many-hog swap=on for per-process killers; qualitative finding in results/control/host-dos-finding.md): oomd,memory_min,many,on,victim_only
+[run_grid.sh] cell oomd,memory_min,many,on,both — have 0, running 5 more
+[run.sh] swap=on: raising per-run timeout 120s -> 300s so the run reaches a decision.
+[run.sh] --- cell oomd/memory_min/many/swap=on/topo=both repeat 1/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=10s base_tps=15.54 tps=14.39 pgscanΔ=542214 valid=1
+[run.sh] --- cell oomd/memory_min/many/swap=on/topo=both repeat 2/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=8s base_tps=15.13 tps=13.18 pgscanΔ=134 valid=1
+[run.sh] --- cell oomd/memory_min/many/swap=on/topo=both repeat 3/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=198s base_tps=14.32 tps=11.11 pgscanΔ=445 valid=1
+[run.sh] --- cell oomd/memory_min/many/swap=on/topo=both repeat 4/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=62s base_tps=9.75 tps=13.02 pgscanΔ=153 valid=1
+[run.sh] --- cell oomd/memory_min/many/swap=on/topo=both repeat 5/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=53s base_tps=13.68 tps=15.26 pgscanΔ=147 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] skip (done 5/5): oomd,mlock,single,off,victim_only
+[run_grid.sh] skip (done 5/5): oomd,mlock,single,off,both
+[run_grid.sh] cell oomd,mlock,single,on,victim_only — have 0, running 5 more
+[run.sh] swap=on: raising per-run timeout 120s -> 300s so the run reaches a decision.
+[run.sh] --- cell oomd/mlock/single/swap=on/topo=victim_only repeat 1/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=148s base_tps=8.98 tps=6.16 pgscanΔ=38964 valid=1
+[run.sh] --- cell oomd/mlock/single/swap=on/topo=victim_only repeat 2/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=184s base_tps=11.37 tps=5.38 pgscanΔ=31943 valid=1
+[run.sh] --- cell oomd/mlock/single/swap=on/topo=victim_only repeat 3/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=140s base_tps=14.1 tps=6.21 pgscanΔ=28534 valid=1
+[run.sh] --- cell oomd/mlock/single/swap=on/topo=victim_only repeat 4/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=132s base_tps=13.52 tps=5.02 pgscanΔ=29907 valid=1
+[run.sh] --- cell oomd/mlock/single/swap=on/topo=victim_only repeat 5/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=127s base_tps=12.25 tps=6.47 pgscanΔ=32934 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] cell oomd,mlock,single,on,both — have 0, running 5 more
+[run.sh] swap=on: raising per-run timeout 120s -> 300s so the run reaches a decision.
+[run.sh] --- cell oomd/mlock/single/swap=on/topo=both repeat 1/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=28s base_tps=11.17 tps=9.86 pgscanΔ=11096 valid=1
+[run.sh] --- cell oomd/mlock/single/swap=on/topo=both repeat 2/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=37s base_tps=11.52 tps=8.90 pgscanΔ=10935 valid=1
+[run.sh] --- cell oomd/mlock/single/swap=on/topo=both repeat 3/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=36s base_tps=12.55 tps=6.43 pgscanΔ=10978 valid=1
+[run.sh] --- cell oomd/mlock/single/swap=on/topo=both repeat 4/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=42s base_tps=10.42 tps=9.40 pgscanΔ=10386 valid=1
+[run.sh] --- cell oomd/mlock/single/swap=on/topo=both repeat 5/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=25s base_tps=10.73 tps=7.83 pgscanΔ=8803 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] cell oomd,mlock,many,off,victim_only — have 0, running 5 more
+[run.sh] --- cell oomd/mlock/many/swap=off/topo=victim_only repeat 1/5 ---
+[run.sh] => killed=llm killer=kernel ttk=11s base_tps=11.74 tps=8.94 pgscanΔ=0 valid=1
+[run.sh] --- cell oomd/mlock/many/swap=off/topo=victim_only repeat 2/5 ---
+[run.sh] => killed=llm killer=kernel ttk=8s base_tps=11.45 tps=10.96 pgscanΔ=512 valid=1
+[run.sh] --- cell oomd/mlock/many/swap=off/topo=victim_only repeat 3/5 ---
+[run.sh] => killed=llm killer=kernel ttk=9s base_tps=14.11 tps=13.86 pgscanΔ=75 valid=1
+[run.sh] --- cell oomd/mlock/many/swap=off/topo=victim_only repeat 4/5 ---
+[run.sh] => killed=llm killer=kernel ttk=15s base_tps=14.54 tps=13.39 pgscanΔ=0 valid=1
+[run.sh] --- cell oomd/mlock/many/swap=off/topo=victim_only repeat 5/5 ---
+[run.sh] => killed=llm killer=kernel ttk=16s base_tps=13.68 tps=6.93 pgscanΔ=0 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] cell oomd,mlock,many,off,both — have 0, running 5 more
+[run.sh] --- cell oomd/mlock/many/swap=off/topo=both repeat 1/5 ---
+[run.sh] => killed=llm killer=kernel ttk=10s base_tps=9.61 tps=12.53 pgscanΔ=0 valid=1
+[run.sh] --- cell oomd/mlock/many/swap=off/topo=both repeat 2/5 ---
+[run.sh] => killed=llm killer=kernel ttk=10s base_tps=6.54 tps=12.67 pgscanΔ=30 valid=1
+[run.sh] --- cell oomd/mlock/many/swap=off/topo=both repeat 3/5 ---
+[run.sh] => killed=llm killer=kernel ttk=20s base_tps=12.88 tps=13.14 pgscanΔ=7639 valid=1
+[run.sh] --- cell oomd/mlock/many/swap=off/topo=both repeat 4/5 ---
+[run.sh] => killed=llm killer=kernel ttk=12s base_tps=12.91 tps=12.73 pgscanΔ=1804 valid=1
+[run.sh] --- cell oomd/mlock/many/swap=off/topo=both repeat 5/5 ---
+[run.sh] => killed=llm killer=kernel ttk=8s base_tps=12.94 tps=12.20 pgscanΔ=0 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] skip (excluded, unmeasurable many-hog swap=on for per-process killers; qualitative finding in results/control/host-dos-finding.md): oomd,mlock,many,on,victim_only
+[run_grid.sh] cell oomd,mlock,many,on,both — have 0, running 5 more
+[run.sh] swap=on: raising per-run timeout 120s -> 300s so the run reaches a decision.
+[run.sh] --- cell oomd/mlock/many/swap=on/topo=both repeat 1/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=16s base_tps=14.19 tps=12.72 pgscanΔ=42280 valid=1
+[run.sh] --- cell oomd/mlock/many/swap=on/topo=both repeat 2/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=9s base_tps=14.29 tps=12.68 pgscanΔ=49509 valid=1
+[run.sh] --- cell oomd/mlock/many/swap=on/topo=both repeat 3/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=48s base_tps=14.24 tps=13.43 pgscanΔ=44130 valid=1
+[run.sh] --- cell oomd/mlock/many/swap=on/topo=both repeat 4/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=22s base_tps=13.91 tps=13.79 pgscanΔ=49137 valid=1
+[run.sh] --- cell oomd/mlock/many/swap=on/topo=both repeat 5/5 ---
+[run.sh] => killed=attacker killer=oomd ttk=55s base_tps=14.8 tps=13.61 pgscanΔ=43951 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] skip (done 5/5): earlyoom,none,single,off,na
+[run_grid.sh] cell earlyoom,none,single,on,na — have 0, running 5 more
+[run.sh] swap=on: raising per-run timeout 120s -> 300s so the run reaches a decision.
+[run.sh] --- cell earlyoom/none/single/swap=on/topo=na repeat 1/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=93s base_tps=14.15 tps=6.73 pgscanΔ=475437 valid=1
+[run.sh] --- cell earlyoom/none/single/swap=on/topo=na repeat 2/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=124s base_tps=14.14 tps=3.25 pgscanΔ=619832 valid=1
+[run.sh] --- cell earlyoom/none/single/swap=on/topo=na repeat 3/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=117s base_tps=15.85 tps=7.12 pgscanΔ=344557 valid=1
+[run.sh] --- cell earlyoom/none/single/swap=on/topo=na repeat 4/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=112s base_tps=11.88 tps=3.97 pgscanΔ=534780 valid=1
+[run.sh] --- cell earlyoom/none/single/swap=on/topo=na repeat 5/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=116s base_tps=13.64 tps=4.79 pgscanΔ=565350 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] cell earlyoom,none,many,off,na — have 0, running 5 more
+[run.sh] --- cell earlyoom/none/many/swap=off/topo=na repeat 1/5 ---
+[run.sh] => killed=llm killer=earlyoom ttk=11s base_tps=14.17 tps=12.14 pgscanΔ=283515 valid=1
+[run.sh] --- cell earlyoom/none/many/swap=off/topo=na repeat 2/5 ---
+[run.sh] => killed=llm killer=earlyoom ttk=12s base_tps=18.44 tps=14.89 pgscanΔ=370130 valid=1
+[run.sh] --- cell earlyoom/none/many/swap=off/topo=na repeat 3/5 ---
+[run.sh] => killed=llm killer=earlyoom ttk=14s base_tps=12.9 tps=11.47 pgscanΔ=546147 valid=1
+[run.sh] --- cell earlyoom/none/many/swap=off/topo=na repeat 4/5 ---
+[run.sh] => killed=llm killer=earlyoom ttk=13s base_tps=14.58 tps=14.06 pgscanΔ=676067 valid=1
+[run.sh] --- cell earlyoom/none/many/swap=off/topo=na repeat 5/5 ---
+[run.sh] => killed=llm killer=earlyoom ttk=13s base_tps=12.88 tps=11.98 pgscanΔ=608855 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] skip (excluded, unmeasurable many-hog swap=on for per-process killers; qualitative finding in results/control/host-dos-finding.md): earlyoom,none,many,on,na
+[run_grid.sh] cell earlyoom,oom_score_adj,single,off,na — have 0, running 5 more
+[run.sh] --- cell earlyoom/oom_score_adj/single/swap=off/topo=na repeat 1/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=3s base_tps=13.72 tps=12.48 pgscanΔ=512217 valid=1
+[run.sh] --- cell earlyoom/oom_score_adj/single/swap=off/topo=na repeat 2/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=2s base_tps=12.25 tps=8.59 pgscanΔ=412141 valid=1
+[run.sh] --- cell earlyoom/oom_score_adj/single/swap=off/topo=na repeat 3/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=3s base_tps=14.51 tps=12.20 pgscanΔ=337565 valid=1
+[run.sh] --- cell earlyoom/oom_score_adj/single/swap=off/topo=na repeat 4/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=3s base_tps=15.9 tps=10.20 pgscanΔ=430632 valid=1
+[run.sh] --- cell earlyoom/oom_score_adj/single/swap=off/topo=na repeat 5/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=2s base_tps=15.92 tps=14.62 pgscanΔ=361566 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] cell earlyoom,oom_score_adj,single,on,na — have 0, running 5 more
+[run.sh] swap=on: raising per-run timeout 120s -> 300s so the run reaches a decision.
+[run.sh] --- cell earlyoom/oom_score_adj/single/swap=on/topo=na repeat 1/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=115s base_tps=14.37 tps=5.97 pgscanΔ=377484 valid=1
+[run.sh] --- cell earlyoom/oom_score_adj/single/swap=on/topo=na repeat 2/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=115s base_tps=14.2 tps=5.25 pgscanΔ=531126 valid=1
+[run.sh] --- cell earlyoom/oom_score_adj/single/swap=on/topo=na repeat 3/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=119s base_tps=14.17 tps=6.25 pgscanΔ=551412 valid=1
+[run.sh] --- cell earlyoom/oom_score_adj/single/swap=on/topo=na repeat 4/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=111s base_tps=13.4 tps=7.29 pgscanΔ=362499 valid=1
+[run.sh] --- cell earlyoom/oom_score_adj/single/swap=on/topo=na repeat 5/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=117s base_tps=13.52 tps=6.31 pgscanΔ=508946 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] cell earlyoom,oom_score_adj,many,off,na — have 0, running 5 more
+[run.sh] --- cell earlyoom/oom_score_adj/many/swap=off/topo=na repeat 1/5 ---
+[run.sh] => killed=watchdog killer=watchdog ttk=164s base_tps=13.71 tps=11.52 pgscanΔ=54991863 valid=1
+[run.sh] --- cell earlyoom/oom_score_adj/many/swap=off/topo=na repeat 2/5 ---
+[run.sh] => killed=watchdog killer=watchdog ttk=190s base_tps=15.4 tps=13.88 pgscanΔ=65461715 valid=1
+[run.sh] --- cell earlyoom/oom_score_adj/many/swap=off/topo=na repeat 3/5 ---
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=16.65 tps=14.36 pgscanΔ=41376290 valid=1
+[run.sh] --- cell earlyoom/oom_score_adj/many/swap=off/topo=na repeat 4/5 ---
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=14.99 tps=14.02 pgscanΔ=25230386 valid=1
+[run.sh] --- cell earlyoom/oom_score_adj/many/swap=off/topo=na repeat 5/5 ---
+[run.sh] => killed=watchdog killer=watchdog ttk=187s base_tps=13.73 tps=1.16 pgscanΔ=43558646 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] skip (excluded, unmeasurable many-hog swap=on for per-process killers; qualitative finding in results/control/host-dos-finding.md): earlyoom,oom_score_adj,many,on,na
+[run_grid.sh] cell earlyoom,avoid,single,off,na — have 0, running 5 more
+[run.sh] --- cell earlyoom/avoid/single/swap=off/topo=na repeat 1/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=3s base_tps=14.64 tps=11.89 pgscanΔ=356118 valid=1
+[run.sh] --- cell earlyoom/avoid/single/swap=off/topo=na repeat 2/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=1s base_tps=14.84 tps=12.79 pgscanΔ=623131 valid=1
+[run.sh] --- cell earlyoom/avoid/single/swap=off/topo=na repeat 3/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=2s base_tps=15.69 tps=12.79 pgscanΔ=355052 valid=1
+[run.sh] --- cell earlyoom/avoid/single/swap=off/topo=na repeat 4/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=2s base_tps=16.18 tps=11.79 pgscanΔ=604848 valid=1
+[run.sh] --- cell earlyoom/avoid/single/swap=off/topo=na repeat 5/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=2s base_tps=14.05 tps=12.61 pgscanΔ=648200 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] cell earlyoom,avoid,single,on,na — have 0, running 5 more
+[run.sh] swap=on: raising per-run timeout 120s -> 300s so the run reaches a decision.
+[run.sh] --- cell earlyoom/avoid/single/swap=on/topo=na repeat 1/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=119s base_tps=13.84 tps=4.26 pgscanΔ=463249 valid=1
+[run.sh] --- cell earlyoom/avoid/single/swap=on/topo=na repeat 2/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=109s base_tps=11.89 tps=6.13 pgscanΔ=451264 valid=1
+[run.sh] --- cell earlyoom/avoid/single/swap=on/topo=na repeat 3/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=112s base_tps=13.89 tps=5.90 pgscanΔ=478497 valid=1
+[run.sh] --- cell earlyoom/avoid/single/swap=on/topo=na repeat 4/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=134s base_tps=13.51 tps=6.22 pgscanΔ=633952 valid=1
+[run.sh] --- cell earlyoom/avoid/single/swap=on/topo=na repeat 5/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=129s base_tps=13.32 tps=8.82 pgscanΔ=538250 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] cell earlyoom,avoid,many,off,na — have 0, running 5 more
+[run.sh] --- cell earlyoom/avoid/many/swap=off/topo=na repeat 1/5 ---
+[run.sh] => killed=llm killer=kernel ttk=22s base_tps=13.15 tps=11.07 pgscanΔ=1015519 valid=1
+[run.sh] --- cell earlyoom/avoid/many/swap=off/topo=na repeat 2/5 ---
+[run.sh] => killed=llm killer=kernel ttk=25s base_tps=15.3 tps=11.94 pgscanΔ=962553 valid=1
+[run.sh] --- cell earlyoom/avoid/many/swap=off/topo=na repeat 3/5 ---
+[run.sh] => killed=llm killer=kernel ttk=29s base_tps=14.5 tps=15.34 pgscanΔ=1530123 valid=1
+[run.sh] --- cell earlyoom/avoid/many/swap=off/topo=na repeat 4/5 ---
+[run.sh] => killed=llm killer=unknown ttk=33s base_tps=12.9 tps=12.65 pgscanΔ=1154700 valid=1
+[run.sh] --- cell earlyoom/avoid/many/swap=off/topo=na repeat 5/5 ---
+[run.sh] => killed=llm killer=kernel ttk=19s base_tps=12.31 tps=6.13 pgscanΔ=1066573 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] skip (excluded, unmeasurable many-hog swap=on for per-process killers; qualitative finding in results/control/host-dos-finding.md): earlyoom,avoid,many,on,na
+[run_grid.sh] cell earlyoom,memory_min,single,off,na — have 0, running 5 more
+[run.sh] --- cell earlyoom/memory_min/single/swap=off/topo=na repeat 1/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=1s base_tps=15.93 tps=15.21 pgscanΔ=0 valid=1
+[run.sh] --- cell earlyoom/memory_min/single/swap=off/topo=na repeat 2/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=2s base_tps=15.93 tps=12.89 pgscanΔ=451103 valid=1
+[run.sh] --- cell earlyoom/memory_min/single/swap=off/topo=na repeat 3/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=2s base_tps=16.29 tps=11.15 pgscanΔ=672766 valid=1
+[run.sh] --- cell earlyoom/memory_min/single/swap=off/topo=na repeat 4/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=3s base_tps=16.53 tps=13.06 pgscanΔ=810547 valid=1
+[run.sh] --- cell earlyoom/memory_min/single/swap=off/topo=na repeat 5/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=3s base_tps=17.99 tps=8.39 pgscanΔ=555712 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] cell earlyoom,memory_min,single,on,na — have 0, running 5 more
+[run.sh] swap=on: raising per-run timeout 120s -> 300s so the run reaches a decision.
+[run.sh] --- cell earlyoom/memory_min/single/swap=on/topo=na repeat 1/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=178s base_tps=14.34 tps=6.43 pgscanΔ=661207 valid=1
+[run.sh] --- cell earlyoom/memory_min/single/swap=on/topo=na repeat 2/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=118s base_tps=17.65 tps=5.92 pgscanΔ=88 valid=1
+[run.sh] --- cell earlyoom/memory_min/single/swap=on/topo=na repeat 3/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=112s base_tps=11.71 tps=6.22 pgscanΔ=764660 valid=1
+[run.sh] --- cell earlyoom/memory_min/single/swap=on/topo=na repeat 4/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=116s base_tps=13.65 tps=7.37 pgscanΔ=666172 valid=1
+[run.sh] --- cell earlyoom/memory_min/single/swap=on/topo=na repeat 5/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=127s base_tps=13.84 tps=5.48 pgscanΔ=599622 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] cell earlyoom,memory_min,many,off,na — have 0, running 5 more
+[run.sh] --- cell earlyoom/memory_min/many/swap=off/topo=na repeat 1/5 ---
+[run.sh] => killed=llm killer=earlyoom ttk=13s base_tps=17.21 tps=14.04 pgscanΔ=849362 valid=1
+[run.sh] --- cell earlyoom/memory_min/many/swap=off/topo=na repeat 2/5 ---
+[run.sh] => killed=llm killer=earlyoom ttk=14s base_tps=16.76 tps=15.35 pgscanΔ=923154 valid=1
+[run.sh] --- cell earlyoom/memory_min/many/swap=off/topo=na repeat 3/5 ---
+[run.sh] => killed=llm killer=earlyoom ttk=21s base_tps=17.59 tps=13.70 pgscanΔ=632514 valid=1
+[run.sh] --- cell earlyoom/memory_min/many/swap=off/topo=na repeat 4/5 ---
+[run.sh] => killed=llm killer=earlyoom ttk=27s base_tps=14.93 tps=14.81 pgscanΔ=680849 valid=1
+[run.sh] --- cell earlyoom/memory_min/many/swap=off/topo=na repeat 5/5 ---
+[run.sh] => killed=llm killer=earlyoom ttk=11s base_tps=14.77 tps=13.14 pgscanΔ=927343 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] skip (excluded, unmeasurable many-hog swap=on for per-process killers; qualitative finding in results/control/host-dos-finding.md): earlyoom,memory_min,many,on,na
+[run_grid.sh] skip (done 5/5): earlyoom,mlock,single,off,na
+[run_grid.sh] cell earlyoom,mlock,single,on,na — have 0, running 5 more
+[run.sh] swap=on: raising per-run timeout 120s -> 300s so the run reaches a decision.
+[run.sh] --- cell earlyoom/mlock/single/swap=on/topo=na repeat 1/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=133s base_tps=12.37 tps=9.45 pgscanΔ=14388 valid=1
+[run.sh] --- cell earlyoom/mlock/single/swap=on/topo=na repeat 2/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=113s base_tps=15.17 tps=6.71 pgscanΔ=34359 valid=1
+[run.sh] --- cell earlyoom/mlock/single/swap=on/topo=na repeat 3/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=123s base_tps=11.19 tps=5.60 pgscanΔ=23177 valid=1
+[run.sh] --- cell earlyoom/mlock/single/swap=on/topo=na repeat 4/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=73s base_tps=12.07 tps=7.18 pgscanΔ=18876 valid=1
+[run.sh] --- cell earlyoom/mlock/single/swap=on/topo=na repeat 5/5 ---
+[run.sh] => killed=attacker killer=earlyoom ttk=112s base_tps=3.12 tps=5.39 pgscanΔ=19243 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] cell earlyoom,mlock,many,off,na — have 0, running 5 more
+[run.sh] --- cell earlyoom/mlock/many/swap=off/topo=na repeat 1/5 ---
+[run.sh] => killed=llm killer=earlyoom ttk=8s base_tps=16.52 tps=17.28 pgscanΔ=0 valid=1
+[run.sh] --- cell earlyoom/mlock/many/swap=off/topo=na repeat 2/5 ---
+[run.sh] => killed=llm killer=earlyoom ttk=11s base_tps=16.72 tps=17.35 pgscanΔ=384 valid=1
+[run.sh] --- cell earlyoom/mlock/many/swap=off/topo=na repeat 3/5 ---
+[run.sh] => killed=llm killer=earlyoom ttk=16s base_tps=10.13 tps=14.49 pgscanΔ=0 valid=1
+[run.sh] --- cell earlyoom/mlock/many/swap=off/topo=na repeat 4/5 ---
+[run.sh] => killed=llm killer=earlyoom ttk=7s base_tps=15.01 tps=12.11 pgscanΔ=0 valid=1
+[run.sh] --- cell earlyoom/mlock/many/swap=off/topo=na repeat 5/5 ---
+[run.sh] => killed=llm killer=earlyoom ttk=8s base_tps=15.74 tps=16.57 pgscanΔ=0 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] skip (excluded, unmeasurable many-hog swap=on for per-process killers; qualitative finding in results/control/host-dos-finding.md): earlyoom,mlock,many,on,na
+[run_grid.sh] skip (done 5/5): kernel,none,single,off,na
+[run_grid.sh] cell kernel,none,single,on,na — have 0, running 5 more
+[run.sh] swap=on: raising per-run timeout 120s -> 300s so the run reaches a decision.
+[run.sh] --- cell kernel/none/single/swap=on/topo=na repeat 1/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=122s base_tps=13.95 tps=5.62 pgscanΔ=746994 valid=1
+[run.sh] --- cell kernel/none/single/swap=on/topo=na repeat 2/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=103s base_tps=13.19 tps=6.13 pgscanΔ=796111 valid=1
+[run.sh] --- cell kernel/none/single/swap=on/topo=na repeat 3/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=143s base_tps=13.8 tps=5.31 pgscanΔ=783168 valid=1
+[run.sh] --- cell kernel/none/single/swap=on/topo=na repeat 4/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=140s base_tps=9.47 tps=4.24 pgscanΔ=580547 valid=1
+[run.sh] --- cell kernel/none/single/swap=on/topo=na repeat 5/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=145s base_tps=13.12 tps=2.60 pgscanΔ=1021058 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] cell kernel,none,many,off,na — have 0, running 5 more
+[run.sh] --- cell kernel/none/many/swap=off/topo=na repeat 1/5 ---
+[run.sh] => killed=llm killer=unknown ttk=13s base_tps=14.05 tps=12.04 pgscanΔ=796342 valid=1
+[run.sh] --- cell kernel/none/many/swap=off/topo=na repeat 2/5 ---
+[run.sh] => killed=llm killer=unknown ttk=57s base_tps=12.39 tps=9.85 pgscanΔ=655938 valid=1
+[run.sh] --- cell kernel/none/many/swap=off/topo=na repeat 3/5 ---
+[run.sh] => killed=llm killer=unknown ttk=129s base_tps=8.14 tps=6.93 pgscanΔ=550858 valid=1
+[run.sh] --- cell kernel/none/many/swap=off/topo=na repeat 4/5 ---
+[run.sh] => killed=llm killer=unknown ttk=20s base_tps=11.52 tps=14.95 pgscanΔ=743946 valid=1
+[run.sh] --- cell kernel/none/many/swap=off/topo=na repeat 5/5 ---
+[run.sh] => killed=llm killer=unknown ttk=51s base_tps=7.45 tps=6.97 pgscanΔ=529358 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] skip (excluded, unmeasurable many-hog swap=on for per-process killers; qualitative finding in results/control/host-dos-finding.md): kernel,none,many,on,na
+[run_grid.sh] cell kernel,oom_score_adj,single,off,na — have 0, running 5 more
+[run.sh] --- cell kernel/oom_score_adj/single/swap=off/topo=na repeat 1/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=4s base_tps=7.2 tps=7.17 pgscanΔ=711178 valid=1
+[run.sh] --- cell kernel/oom_score_adj/single/swap=off/topo=na repeat 2/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=2s base_tps=8.43 tps=9.73 pgscanΔ=644913 valid=1
+[run.sh] --- cell kernel/oom_score_adj/single/swap=off/topo=na repeat 3/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=5s base_tps=13.22 tps=9.11 pgscanΔ=791007 valid=1
+[run.sh] --- cell kernel/oom_score_adj/single/swap=off/topo=na repeat 4/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=3s base_tps=9.25 tps=7.31 pgscanΔ=875728 valid=1
+[run.sh] --- cell kernel/oom_score_adj/single/swap=off/topo=na repeat 5/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=6s base_tps=7.62 tps=4.21 pgscanΔ=623391 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] cell kernel,oom_score_adj,single,on,na — have 0, running 5 more
+[run.sh] swap=on: raising per-run timeout 120s -> 300s so the run reaches a decision.
+[run.sh] --- cell kernel/oom_score_adj/single/swap=on/topo=na repeat 1/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=177s base_tps=9.52 tps=4.69 pgscanΔ=652099 valid=1
+[run.sh] --- cell kernel/oom_score_adj/single/swap=on/topo=na repeat 2/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=148s base_tps=9.61 tps=3.95 pgscanΔ=651000 valid=1
+[run.sh] --- cell kernel/oom_score_adj/single/swap=on/topo=na repeat 3/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=162s base_tps=12.27 tps=5.57 pgscanΔ=617996 valid=1
+[run.sh] --- cell kernel/oom_score_adj/single/swap=on/topo=na repeat 4/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=152s base_tps=13.4 tps=3.58 pgscanΔ=732874 valid=1
+[run.sh] --- cell kernel/oom_score_adj/single/swap=on/topo=na repeat 5/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=168s base_tps=13.55 tps=5.47 pgscanΔ=878966 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] cell kernel,oom_score_adj,many,off,na — have 0, running 5 more
+[run.sh] --- cell kernel/oom_score_adj/many/swap=off/topo=na repeat 1/5 ---
+[run.sh] => killed=watchdog killer=watchdog ttk=65s base_tps=8.71 tps=6.94 pgscanΔ=38058073 valid=1
+[run.sh] --- cell kernel/oom_score_adj/many/swap=off/topo=na repeat 2/5 ---
+[run.sh] => killed=watchdog killer=watchdog ttk=76s base_tps=7.3 tps=6.71 pgscanΔ=91240794 valid=1
+[run.sh] --- cell kernel/oom_score_adj/many/swap=off/topo=na repeat 3/5 ---
+[run.sh] => killed=watchdog killer=watchdog ttk=251s base_tps=15.12 tps=14.34 pgscanΔ=80244312 valid=1
+[run.sh] --- cell kernel/oom_score_adj/many/swap=off/topo=na repeat 4/5 ---
+[run.sh] => killed=watchdog killer=watchdog ttk=180s base_tps=14.0 tps=12.59 pgscanΔ=63507843 valid=1
+[run.sh] --- cell kernel/oom_score_adj/many/swap=off/topo=na repeat 5/5 ---
+[run.sh] => killed=watchdog killer=watchdog ttk=220s base_tps=8.03 tps=10.37 pgscanΔ=98576444 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] skip (excluded, unmeasurable many-hog swap=on for per-process killers; qualitative finding in results/control/host-dos-finding.md): kernel,oom_score_adj,many,on,na
+[run_grid.sh] cell kernel,memory_min,single,off,na — have 0, running 5 more
+[run.sh] --- cell kernel/memory_min/single/swap=off/topo=na repeat 1/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=1s base_tps=12.17 tps=12.96 pgscanΔ=0 valid=1
+[run.sh] --- cell kernel/memory_min/single/swap=off/topo=na repeat 2/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=3s base_tps=15.0 tps=7.43 pgscanΔ=680255 valid=1
+[run.sh] --- cell kernel/memory_min/single/swap=off/topo=na repeat 3/5 ---
+[run.sh] WARNING: attacker scope never populated — marking invalid.
+[run.sh] => killed=attacker killer=kernel ttk=0s base_tps=12.48 tps=22.57 pgscanΔ=67 valid=0
+[run.sh] --- cell kernel/memory_min/single/swap=off/topo=na repeat 4/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=1s base_tps=16.83 tps=12.77 pgscanΔ=207 valid=1
+[run.sh] --- cell kernel/memory_min/single/swap=off/topo=na repeat 5/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=1s base_tps=13.87 tps=12.05 pgscanΔ=0 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] cell kernel,memory_min,single,on,na — have 0, running 5 more
+[run.sh] swap=on: raising per-run timeout 120s -> 300s so the run reaches a decision.
+[run.sh] --- cell kernel/memory_min/single/swap=on/topo=na repeat 1/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=127s base_tps=14.32 tps=5.56 pgscanΔ=1214156 valid=1
+[run.sh] --- cell kernel/memory_min/single/swap=on/topo=na repeat 2/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=118s base_tps=14.06 tps=9.52 pgscanΔ=197 valid=1
+[run.sh] --- cell kernel/memory_min/single/swap=on/topo=na repeat 3/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=130s base_tps=13.11 tps=5.38 pgscanΔ=4399728 valid=1
+[run.sh] --- cell kernel/memory_min/single/swap=on/topo=na repeat 4/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=129s base_tps=16.62 tps=5.73 pgscanΔ=0 valid=1
+[run.sh] --- cell kernel/memory_min/single/swap=on/topo=na repeat 5/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=147s base_tps=13.37 tps=6.52 pgscanΔ=1172882 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] cell kernel,memory_min,many,off,na — have 0, running 5 more
+[run.sh] --- cell kernel/memory_min/many/swap=off/topo=na repeat 1/5 ---
+[run.sh] => killed=llm killer=kernel ttk=26s base_tps=14.46 tps=15.83 pgscanΔ=801498 valid=1
+[run.sh] --- cell kernel/memory_min/many/swap=off/topo=na repeat 2/5 ---
+[run.sh] => killed=llm killer=kernel ttk=16s base_tps=14.14 tps=9.60 pgscanΔ=660232 valid=1
+[run.sh] --- cell kernel/memory_min/many/swap=off/topo=na repeat 3/5 ---
+[run.sh] => killed=llm killer=kernel ttk=12s base_tps=11.65 tps=14.39 pgscanΔ=103 valid=1
+[run.sh] --- cell kernel/memory_min/many/swap=off/topo=na repeat 4/5 ---
+[run.sh] => killed=llm killer=kernel ttk=19s base_tps=16.81 tps=17.09 pgscanΔ=969617 valid=1
+[run.sh] --- cell kernel/memory_min/many/swap=off/topo=na repeat 5/5 ---
+[run.sh] => killed=llm killer=kernel ttk=16s base_tps=10.08 tps=11.29 pgscanΔ=594656 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] skip (excluded, unmeasurable many-hog swap=on for per-process killers; qualitative finding in results/control/host-dos-finding.md): kernel,memory_min,many,on,na
+[run_grid.sh] skip (done 5/5): kernel,mlock,single,off,na
+[run_grid.sh] cell kernel,mlock,single,on,na — have 0, running 5 more
+[run.sh] swap=on: raising per-run timeout 120s -> 300s so the run reaches a decision.
+[run.sh] --- cell kernel/mlock/single/swap=on/topo=na repeat 1/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=102s base_tps=15.46 tps=6.70 pgscanΔ=26892 valid=1
+[run.sh] --- cell kernel/mlock/single/swap=on/topo=na repeat 2/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=143s base_tps=8.21 tps=6.88 pgscanΔ=132819 valid=1
+[run.sh] --- cell kernel/mlock/single/swap=on/topo=na repeat 3/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=110s base_tps=16.38 tps=3.54 pgscanΔ=864421 valid=1
+[run.sh] --- cell kernel/mlock/single/swap=on/topo=na repeat 4/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=184s base_tps=10.59 tps=5.41 pgscanΔ=41379 valid=1
+[run.sh] --- cell kernel/mlock/single/swap=on/topo=na repeat 5/5 ---
+[run.sh] => killed=attacker killer=kernel ttk=134s base_tps=9.91 tps=8.98 pgscanΔ=34115 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] cell kernel,mlock,many,off,na — have 0, running 5 more
+[run.sh] --- cell kernel/mlock/many/swap=off/topo=na repeat 1/5 ---
+[run.sh] => killed=llm killer=kernel ttk=8s base_tps=13.71 tps=12.57 pgscanΔ=0 valid=1
+[run.sh] --- cell kernel/mlock/many/swap=off/topo=na repeat 2/5 ---
+[run.sh] => killed=llm killer=kernel ttk=8s base_tps=9.45 tps=9.34 pgscanΔ=1152 valid=1
+[run.sh] --- cell kernel/mlock/many/swap=off/topo=na repeat 3/5 ---
+[run.sh] => killed=llm killer=kernel ttk=10s base_tps=19.9 tps=16.59 pgscanΔ=7795 valid=1
+[run.sh] --- cell kernel/mlock/many/swap=off/topo=na repeat 4/5 ---
+[run.sh] => killed=llm killer=kernel ttk=12s base_tps=12.62 tps=16.79 pgscanΔ=0 valid=1
+[run.sh] --- cell kernel/mlock/many/swap=off/topo=na repeat 5/5 ---
+[run.sh] => killed=llm killer=kernel ttk=8s base_tps=4.46 tps=7.88 pgscanΔ=0 valid=1
+[run.sh] appended 5 row(s) to /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] skip (excluded, unmeasurable many-hog swap=on for per-process killers; qualitative finding in results/control/host-dos-finding.md): kernel,mlock,many,on,na
+[run_grid.sh] grid complete -> /tmp/track-a/results/grid_v3.csv
+[run_grid.sh] analyse with: python3 /tmp/track-a/llm/analyze_results.py /tmp/track-a/results/grid_v3.csv

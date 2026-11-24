@@ -1,0 +1,5 @@
+# /opt/starving-grid-breadcrumb.log — recorded during the 2026-11-22 session (/opt persists, but
+# this file was overwritten on later runs; excerpt kept from the session output).
+# The two OBSERVED host-DoS cells: START with no matching DONE (the run never completed a cell).
+1795336782 START oomd,none,many,on,victim_only
+1795344588 START earlyoom,none,many,on,na

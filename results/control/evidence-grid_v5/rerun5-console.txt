@@ -1,0 +1,69 @@
+[grid_lib] livelock watchdog armed (system.slice).
+[grid_lib] cell kernel,oom_score_adj,many,off,na — have 0, running 5 more
+[run.sh] --- cell kernel/oom_score_adj/many/swap=off/topo=na repeat 1/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=12.2 tps=11.16 pgscanΔ=58881564 valid=1
+[run.sh] --- cell kernel/oom_score_adj/many/swap=off/topo=na repeat 2/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=13.79 tps=12.69 pgscanΔ=37343759 valid=1
+[run.sh] --- cell kernel/oom_score_adj/many/swap=off/topo=na repeat 3/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] => killed=watchdog killer=watchdog ttk=313s base_tps=5.32 tps=3.67 pgscanΔ=71579640 valid=1
+[run.sh] --- cell kernel/oom_score_adj/many/swap=off/topo=na repeat 4/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=8.66 tps=12.59 pgscanΔ=31159432 valid=1
+[run.sh] --- cell kernel/oom_score_adj/many/swap=off/topo=na repeat 5/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=5.75 tps=3.77 pgscanΔ=86113252 valid=1
+[run.sh] appended 5 row(s) to /opt/starving-results/grid_v5.csv
+[grid_lib] cell earlyoom,oom_score_adj,many,off,na — have 0, running 5 more
+[run.sh] --- cell earlyoom/oom_score_adj/many/swap=off/topo=na repeat 1/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=10.46 tps=4.11 pgscanΔ=28855027 valid=1
+[run.sh] --- cell earlyoom/oom_score_adj/many/swap=off/topo=na repeat 2/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=6.85 tps=4.40 pgscanΔ=29395398 valid=1
+[run.sh] --- cell earlyoom/oom_score_adj/many/swap=off/topo=na repeat 3/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=16.49 tps=5.73 pgscanΔ=39425391 valid=1
+[run.sh] --- cell earlyoom/oom_score_adj/many/swap=off/topo=na repeat 4/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=15.42 tps=14.83 pgscanΔ=11451108 valid=1
+[run.sh] --- cell earlyoom/oom_score_adj/many/swap=off/topo=na repeat 5/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=14.54 tps=8.43 pgscanΔ=19366734 valid=1
+[run.sh] appended 5 row(s) to /opt/starving-results/grid_v5.csv
+[grid_lib] cell oomd,oom_score_adj,many,off,victim_only — have 0, running 5 more
+[run.sh] --- cell oomd/oom_score_adj/many/swap=off/topo=victim_only repeat 1/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=15.04 tps=10.41 pgscanΔ=28506187 valid=1
+[run.sh] --- cell oomd/oom_score_adj/many/swap=off/topo=victim_only repeat 2/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=16.74 tps=11.75 pgscanΔ=33725425 valid=1
+[run.sh] --- cell oomd/oom_score_adj/many/swap=off/topo=victim_only repeat 3/5 ---
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=9.6 tps=11.41 pgscanΔ=24311619 valid=1
+[run.sh] --- cell oomd/oom_score_adj/many/swap=off/topo=victim_only repeat 4/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] => killed=watchdog killer=watchdog ttk=192s base_tps=13.98 tps=14.56 pgscanΔ=42411159 valid=1
+[run.sh] --- cell oomd/oom_score_adj/many/swap=off/topo=victim_only repeat 5/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] => killed=watchdog killer=watchdog ttk=202s base_tps=17.81 tps=12.37 pgscanΔ=39166577 valid=1
+[run.sh] appended 5 row(s) to /opt/starving-results/grid_v5.csv
+[grid_lib] cell oomd,oom_score_adj,many,off,both — have 0, running 5 more
+[run.sh] --- cell oomd/oom_score_adj/many/swap=off/topo=both repeat 1/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=17.26 tps=11.53 pgscanΔ=75044135 valid=1
+[run.sh] --- cell oomd/oom_score_adj/many/swap=off/topo=both repeat 2/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=10.24 tps=7.94 pgscanΔ=36123978 valid=1
+[run.sh] --- cell oomd/oom_score_adj/many/swap=off/topo=both repeat 3/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=16.34 tps=14.83 pgscanΔ=18060917 valid=1
+[run.sh] --- cell oomd/oom_score_adj/many/swap=off/topo=both repeat 4/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=9.94 tps=12.80 pgscanΔ=43308561 valid=1
+[run.sh] --- cell oomd/oom_score_adj/many/swap=off/topo=both repeat 5/5 ---
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=14.11 tps=9.82 pgscanΔ=55003686 valid=1
+[run.sh] appended 5 row(s) to /opt/starving-results/grid_v5.csv
+[rerun_cells.sh] done -> /opt/starving-results/grid_v5.csv
+[rerun_cells.sh] analyse with: python3 /tmp/track-a/llm/analyze_results.py results/grid_v3.csv --supersede /opt/starving-results/grid_v5.csv

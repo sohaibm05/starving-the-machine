@@ -1,0 +1,8 @@
+1795498080 START earlyoom,avoid,many,off,na
+1795499180 DONE  earlyoom,avoid,many,off,na
+1795499180 START oomd,avoid,many,off,victim_only
+1795500391 DONE  oomd,avoid,many,off,victim_only
+1795500391 START oomd,avoid,many,off,both
+1795501633 DONE  oomd,avoid,many,off,both
+1795501946 START oomd,avoid,many,off,both
+1795503118 DONE  oomd,avoid,many,off,both

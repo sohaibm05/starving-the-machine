@@ -1,0 +1,8 @@
+1795474755 START kernel,oom_score_adj,many,off,na
+1795476181 DONE  kernel,oom_score_adj,many,off,na
+1795476181 START earlyoom,oom_score_adj,many,off,na
+1795477276 DONE  earlyoom,oom_score_adj,many,off,na
+1795477276 START oomd,oom_score_adj,many,off,victim_only
+1795478437 DONE  oomd,oom_score_adj,many,off,victim_only
+1795478437 START oomd,oom_score_adj,many,off,both
+1795479685 DONE  oomd,oom_score_adj,many,off,both

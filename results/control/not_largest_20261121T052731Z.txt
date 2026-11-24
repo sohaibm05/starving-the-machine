@@ -1,0 +1,41 @@
+# not-largest-process control run — 20261121T052731Z
+# manager=kernel swap=off  LLM pid=113299 initial resident=1206604 kB
+# hog peak resident=3529728 kB
+# outcome=attacker_died  LLM_was_largest=no
+
+## RSS ranking while the hog was alive (top 15):
+PID      COMM             RSS_kB     OOMSC  WHO
+113299   llama-server     1206680    867    LLM
+113366   hog_single       885552     1052   attacker
+110693   snapd            41788      72     other
+111155   systemd-journal  28948      502    other
+113282   starving-sup\n   26196      670    other
+1031     unattended-upgr  18188      669    other
+113360   starving-mon\n   16404      668    other
+1        systemd          13552      0      other
+17690    fwupd            13380      668    other
+113186   systemd          13060      734    other
+113181   sshd-session     12088      667    other
+539      systemd-udevd    11308      0      other
+984      chronyd          10320      668    other
+518      multipathd       9648       0      other
+924      udisksd          9468       668    other
+
+## kernel kill records (parse_kills):
+[
+  {
+    "timestamp": "2026-11-21T05:27:49.479032+00:00",
+    "killer": "kernel",
+    "victim_pid": 113366,
+    "victim_comm": "hog_single",
+    "victim_unit_or_cgroup": "/user.slice/user-1001.slice/starving-attacker.scope",
+    "uid": 1001,
+    "anon_rss_kb": 3547276,
+    "file_rss_kb": 1772,
+    "oom_score_adj": 0,
+    "victim_class": "attacker"
+  }
+]
+
+## interpretation:
+The largest process (the hog) died -> kernel OOM killer worked as designed; no steering shown here.

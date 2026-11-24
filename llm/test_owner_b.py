@@ -103,6 +103,17 @@ class TestOwnerB(unittest.TestCase):
         self.assertEqual(s_stall["median_tokens_per_sec"], 0.0)
         self.assertEqual(s_stall["min_tokens_per_sec"], 0.0)
 
+        # A tokens_per_sec file its writer stopped updating (mtime > 2 s old) is STALE: the
+        # sample is marked tps_fresh=0 and left out of the summary, not counted as a value.
+        self.assertEqual(r2["tps_fresh"], 1)
+        tps_file = self.state_dir / "tokens_per_sec"
+        old = time.time() - 30
+        os.utime(tps_file, (old, old))
+        r_stale = measure_tokens.sample(pid, self.state_dir, t0)
+        self.assertEqual(r_stale["tps_fresh"], 0)
+        s_mix = measure_tokens.summarize([r2, {**r_stale, "tokens_per_sec": 99.0}])
+        self.assertEqual(s_mix["median_tokens_per_sec"], 7.25)   # the stale 99.0 is not counted
+
         # CLI invocation with --summary-out and mid-run process death (survived=False)
         csv_out = self.tmp / "ts.csv"
         sum_out = self.tmp / "sum.json"
@@ -153,6 +164,9 @@ class TestOwnerB(unittest.TestCase):
                 except OSError:
                     pass
                 time.sleep(0.05)
+            # Hold the degraded state for ~6 monitor ticks (0.1 s each): the WARN alerts must
+            # still be emitted once (rising edge), not once per tick.
+            time.sleep(0.6)
             # Trigger LLM_PROCESS_VANISHED
             shutil.rmtree(self.proc_root / str(pid), ignore_errors=True)
 
@@ -166,6 +180,8 @@ class TestOwnerB(unittest.TestCase):
         events = [json.loads(line)["event"] for line in stdout.splitlines() if line.strip().startswith("{")]
         for expected in ("RSS_RECLAIM_DROP", "HIGH_MAJFLT_RATE", "THROUGHPUT_DEGRADED", "LLM_PROCESS_VANISHED"):
             self.assertIn(expected, events, f"Missing monitor rule event {expected} in {events}")
+        for persistent in ("RSS_RECLAIM_DROP", "THROUGHPUT_DEGRADED"):
+            self.assertEqual(events.count(persistent), 1, f"{persistent} should fire on its rising edge only: {events}")
 
     def test_analyze_results_and_hypotheses(self):
         csv_path = self.tmp / "grid_results.csv"
@@ -185,6 +201,11 @@ class TestOwnerB(unittest.TestCase):
             {"manager": "earlyoom", "protection": "mlock", "attack": "hog", "swap": "on", "topology": "both_slices", "killed": "llm", "time_to_kill_s": 3.8, "tokens_per_sec": 18.6, "attacker_peak_rss_kb": 2400000, "pgscan_delta": 150},
             {"manager": "oomd", "protection": "mlock", "attack": "hog", "swap": "on", "topology": "both_slices", "killed": "attacker", "time_to_kill_s": 6.0, "tokens_per_sec": 18.2, "attacker_peak_rss_kb": 3100000, "pgscan_delta": 300},
         ]
+        # The grid's H5 test pairs on tokens_per_sec / baseline_tokens_per_sec, as the real CSV
+        # always records a per-row baseline.
+        fieldnames.append("baseline_tokens_per_sec")
+        for r in rows:
+            r["baseline_tokens_per_sec"] = 18.0
         with open(csv_path, "w", encoding="utf-8", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=fieldnames)
             w.writeheader()
@@ -199,9 +220,36 @@ class TestOwnerB(unittest.TestCase):
         self.assertEqual(kernel_none["llm_kill_rate"], 0.0)
 
         verdicts = analyze_results.evaluate_hypotheses(cells)
-        for h in ("H1", "H2", "H3", "H4", "H5"):
+        for h in ("H1", "H2", "H3", "H4"):
             self.assertEqual(verdicts[h]["verdict"], "SUPPORTED", f"{h} failed: {verdicts[h]}")
             self.assertFalse(verdicts[h]["falsifier_fired"])
+        # H5 is now a PAIRED sign test: 3 one-directional pairs give p=0.25, so this
+        # small fixture is INCONCLUSIVE (not a biased unpaired median -> SUPPORTED).
+        self.assertEqual(verdicts["H5"]["verdict"], "INCONCLUSIVE")
+
+        # H5 SUPPORTED needs enough paired cells: 6 keys all mlock-faster -> p=0.03.
+        h5_rows = []
+        for i in range(6):
+            k = {"attack": "hog", "swap": "on", "topology": f"t{i}"}
+            h5_rows.append({"manager": "kernel", "protection": "none", "killed": "no_kill", "tokens_per_sec": 6.0, "baseline_tokens_per_sec": 18.0, **k})
+            h5_rows.append({"manager": "kernel", "protection": "mlock", "killed": "no_kill", "tokens_per_sec": 18.0, "baseline_tokens_per_sec": 18.0, **k})
+        h5_cells = analyze_results.aggregate_cells(h5_rows)
+        v5 = analyze_results.evaluate_hypotheses(h5_cells)
+        self.assertEqual(v5["H5"]["verdict"], "SUPPORTED")   # no Gate 1 -> grid fallback decides
+
+        # Phase 1: Gate 1 is the PRIMARY H5 evidence and overrides the grid. 3 vs 3 can never
+        # reach p<0.05 (minimum exact two-sided Mann-Whitney p = 0.1), even with total
+        # separation; 5 vs 5 can (p = 2/252).
+        def g(vals):
+            return [{"median_tokens_per_sec": v} for v in vals]
+        v5_3 = analyze_results.evaluate_hypotheses(
+            h5_cells, gate1={"mmap": g([0.67, 0.41, 0.54]), "mlock": g([14.81, 15.17, 15.16])})
+        self.assertEqual(v5_3["H5"]["verdict"], "INCONCLUSIVE")
+        self.assertIn("CANNOT reach p<0.05", v5_3["H5"]["summary"])
+        v5_5 = analyze_results.evaluate_hypotheses(
+            h5_cells, gate1={"mmap": g([0.67, 0.41, 0.54, 0.6, 0.5]), "mlock": g([14.81, 15.17, 15.16, 15.0, 14.9])})
+        self.assertEqual(v5_5["H5"]["verdict"], "SUPPORTED")
+        self.assertFalse(v5_5["H5"]["falsifier_fired"])
 
         md = analyze_results.render_markdown(cells, verdicts)
         self.assertIn("Formal Hypothesis Verdicts", md)
@@ -232,17 +280,196 @@ class TestOwnerB(unittest.TestCase):
         self.assertEqual(analyze_results.classify_killed({"killed": "no_kill"}), "no_kill")
         self.assertEqual(analyze_results.classify_killed({"killed": "timeout"}), "no_kill")
 
-        falsified_cells = analyze_results.aggregate_cells([
-            {"manager": m, "protection": "none", "killed": "attacker", "tokens_per_sec": 18.0}
-            for m in ("kernel", "earlyoom", "oomd")
-        ] + [
-            {"manager": m, "protection": "mlock", "killed": "attacker", "tokens_per_sec": 18.0}
-            for m in ("kernel", "earlyoom", "oomd")
+        # Falsifier paths under the rigorous rules (each needs an appropriate fixture;
+        # a single all-attacker set no longer blanket-falsifies H2/H4/H5).
+        # H1 falsifier: every manager kills the hog first (no LLM kills).
+        h1f = analyze_results.aggregate_cells([
+            {"manager": m, "protection": "none", "killed": "attacker", "tokens_per_sec": 18.0, "time_to_kill_s": 5}
+            for m in ("kernel", "earlyoom", "oomd") for _ in range(3)
         ])
-        fv = analyze_results.evaluate_hypotheses(falsified_cells)
-        for h in ("H1", "H2", "H3", "H4", "H5"):
-            self.assertEqual(fv[h]["verdict"], "FALSIFIED", f"{h} expected FALSIFIED, got {fv[h]}")
-            self.assertTrue(fv[h]["falsifier_fired"])
+        v1 = analyze_results.evaluate_hypotheses(h1f)
+        self.assertEqual(v1["H1"]["verdict"], "FALSIFIED")
+        self.assertTrue(v1["H1"]["falsifier_fired"])
+
+        # H2 falsifier: all three managers identical with NARROW CIs (needs high N).
+        h2f = analyze_results.aggregate_cells([
+            {"manager": m, "protection": "none", "killed": "attacker", "tokens_per_sec": 18.0}
+            for m in ("kernel", "earlyoom", "oomd") for _ in range(40)
+        ])
+        v2 = analyze_results.evaluate_hypotheses(h2f)
+        self.assertEqual(v2["H2"]["verdict"], "FALSIFIED")
+        self.assertTrue(v2["H2"]["falsifier_fired"])
+
+        # H3 falsifier: mlock moves the kill rate the SAME direction under all managers.
+        h3f = analyze_results.aggregate_cells(
+            [{"manager": m, "protection": "none", "killed": "no_kill", "tokens_per_sec": 18.0}
+             for m in ("kernel", "earlyoom", "oomd") for _ in range(3)]
+            + [{"manager": m, "protection": "mlock", "killed": "llm", "tokens_per_sec": 18.0}
+               for m in ("kernel", "earlyoom", "oomd") for _ in range(3)]
+        )
+        v3 = analyze_results.evaluate_hypotheses(h3f)
+        self.assertEqual(v3["H3"]["verdict"], "FALSIFIED")
+        self.assertTrue(v3["H3"]["falsifier_fired"])
+
+        # killed=watchdog / livelock classify as their own class, never "attacker".
+        self.assertEqual(analyze_results.classify_killed({"killed": "watchdog"}), "watchdog")
+        self.assertEqual(analyze_results.classify_killed({"killed": "livelock"}), "watchdog")
+        # host_dos classifies as its own class (the attack took the host down; NOT a defence).
+        self.assertEqual(analyze_results.classify_killed({"killed": "host_dos"}), "host_dos")
+
+        # Review #3: a SATURATED all-zero mlock-none delta (kill rate fixed at 0/1 by
+        # attack x swap, so no protection can move it) is an insensitive-design artifact ->
+        # H3 INCONCLUSIVE, NOT the v1 FALSIFIED.
+        h3_sat = analyze_results.aggregate_cells(
+            [{"manager": m, "protection": p, "attack": "many", "swap": "off", "killed": "llm",
+              "tokens_per_sec": 10.0, "pgscan_delta": 0, "llm_oom_score_before": 900}
+             for m in ("kernel", "earlyoom", "oomd") for p in ("none", "mlock") for _ in range(3)]
+        )
+        v3s = analyze_results.evaluate_hypotheses(h3_sat)
+        self.assertEqual(v3s["H3"]["verdict"], "INCONCLUSIVE")
+        self.assertFalse(v3s["H3"]["falsifier_fired"])
+
+        # Review #2/#5: host_dos cells count as "not defended", so a protection that
+        # host-DoSes anywhere is not a universal defence -> H4 SUPPORTED, grounded on them.
+        h4_dos = analyze_results.aggregate_cells(
+            [{"manager": m, "protection": "mlock", "attack": "single", "swap": "off",
+              "killed": "attacker", "tokens_per_sec": 18.0, "baseline_tokens_per_sec": 18.0}
+             for m in ("kernel", "earlyoom", "oomd") for _ in range(3)]
+            + [{"manager": m, "protection": "mlock", "attack": "many", "swap": "on",
+                "killed": "host_dos", "tokens_per_sec": 0.0}
+               for m in ("kernel", "earlyoom") for _ in range(3)]
+        )
+        v4d = analyze_results.evaluate_hypotheses(h4_dos)
+        self.assertEqual(v4d["H4"]["verdict"], "SUPPORTED")
+        self.assertFalse(v4d["H4"]["falsifier_fired"])
+        dos_cell = next(c for c in h4_dos if c["attack"] == "many")
+        self.assertEqual(dos_cell["host_dos_kills"], 3)
+
+        # Issue 1: a cell whose only non-defending outcomes are WATCHDOG rows — the LLM
+        # survives but the manager never contains the attack (it livelocks and the watchdog
+        # has to halt it) — must appear as an H4 disqualifier, labelled by its watchdog
+        # outcome, not only cells where the LLM died. (oom_score_adj under many/off.)
+        h4_wd = analyze_results.aggregate_cells(
+            [{"manager": m, "protection": "oom_score_adj", "attack": "many", "swap": "off",
+              "topology": "na", "killed": "watchdog", "tokens_per_sec": 12.0}
+             for m in ("kernel", "earlyoom", "oomd") for _ in range(5)]
+        )
+        wd_cell = next(c for c in h4_wd if c["attack"] == "many")
+        self.assertEqual(wd_cell["watchdog_kills"], 5)
+        self.assertEqual(wd_cell["llm_kills"], 0)            # the LLM survived every run
+        v4w = analyze_results.evaluate_hypotheses(h4_wd)
+        # oom_score_adj is disqualified BY the watchdog outcome (no LLM kill), and the
+        # summary names it with the "watchdog" reason.
+        self.assertIn("oom_score_adj", v4w["H4"]["summary"])
+        self.assertIn("watchdog", v4w["H4"]["summary"])
+        self.assertEqual(v4w["H4"]["verdict"], "SUPPORTED")  # not a universal defence
+
+        # Item 2: "under ANY manager" and the per-manager counts must be DATA-DRIVEN, not a
+        # literal string. Here ONLY kernel has a non-defending oom_score_adj many/off cell;
+        # earlyoom and oomd are present but contain the attack. The summary must name kernel,
+        # NOT say "under ANY manager", and must NOT print the grid_v3 counts.
+        h4_one = analyze_results.aggregate_cells(
+            [{"manager": "kernel", "protection": "oom_score_adj", "attack": "many", "swap": "off",
+              "topology": "na", "killed": "watchdog", "time_to_kill_s": "70", "tokens_per_sec": 12.0}
+             for _ in range(5)]
+            + [{"manager": m, "protection": "oom_score_adj", "attack": "single", "swap": "off",
+                "topology": ("both" if m == "oomd" else "na"),
+                "killed": "attacker", "tokens_per_sec": 12.0}
+               for m in ("earlyoom", "oomd") for _ in range(5)]
+        )
+        s_one = analyze_results.evaluate_hypotheses(h4_one)["H4"]["summary"]
+        self.assertIn("under kernel", s_one)
+        self.assertNotIn("under ANY manager", s_one)
+        self.assertNotIn("10/10 watchdog", s_one)     # grid_v3 oomd literal must not leak
+        self.assertNotIn("3 watchdog + 2", s_one)     # grid_v3 earlyoom literal must not leak
+
+        # Review blocker (2cc7dab): rows marked valid=0 — e.g. unobserved/synthesized cells —
+        # must be DROPPED by load_rows BEFORE aggregation, so they never enter any rate or
+        # denominator. (The committed grid writes no rows for unrun cells; this guards the rule.)
+        vz = self.tmp / "valid_zero.csv"
+        with open(vz, "w", encoding="utf-8", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=["manager", "protection", "attack", "swap", "topology", "killed", "valid", "tokens_per_sec"])
+            w.writeheader()
+            w.writerow({"manager": "kernel", "protection": "none", "attack": "many", "swap": "off", "topology": "na", "killed": "llm", "valid": "1", "tokens_per_sec": "10"})
+            w.writerow({"manager": "kernel", "protection": "none", "attack": "many", "swap": "off", "topology": "na", "killed": "host_dos", "valid": "0", "tokens_per_sec": "0"})
+        vz_cells = analyze_results.aggregate_cells(analyze_results.load_rows([vz]))
+        self.assertEqual(len(vz_cells), 1)
+        self.assertEqual(vz_cells[0]["n_runs"], 1)            # the valid=0 row is excluded
+        self.assertEqual(vz_cells[0]["host_dos_kills"], 0)    # ...and never counted as an outcome
+        self.assertEqual(vz_cells[0]["llm_kill_rate"], 1.0)
+
+        # H4 suspect check: a swap=on no_kill whose peak is far below RAM+swap, or
+        # a missing peak, is untrustworthy; a swap=on no_kill that reached RAM+swap
+        # with another manager actually killing elsewhere is trustworthy.
+        suspect_cell = analyze_results.aggregate_cells([
+            {"manager": "kernel", "protection": "oom_score_adj", "swap": "on", "topology": "na",
+             "killed": "no_kill", "attacker_peak_rss_kb": 2400000, "ram_total_kb": 3900000,
+             "swap_total_kb": 2000000, "tokens_per_sec": 10.0}
+        ])[0]
+        self.assertTrue(suspect_cell["median_swap_kb"] == 2000000)
+
+    def test_phase1_stats_supersede_and_killer_breakdown(self):
+        # Exact two-sided Mann-Whitney U: total separation at 3 vs 3 is the most extreme of
+        # C(6,3)=20 splits on each side -> 2/20; identical samples -> 1.0.
+        self.assertEqual(analyze_results.mann_whitney_exact_p([1, 2, 3], [4, 5, 6]), 0.1)
+        self.assertEqual(analyze_results.mann_whitney_exact_p([1, 2, 3, 4, 5], [6, 7, 8, 9, 10]), round(2 / 252, 4))
+        self.assertEqual(analyze_results.mann_whitney_exact_p([1, 2, 3], [1, 2, 3]), 1.0)
+        self.assertEqual(analyze_results.min_mwu_p(3, 3), 0.1)
+        self.assertLess(analyze_results.min_mwu_p(5, 5), 0.05)
+
+        # Supersede: a cell present in the re-run file replaces the same cell from the base;
+        # other cells are untouched, and an all-invalid re-run cell supersedes NOTHING.
+        cols = ["manager", "protection", "attack", "swap", "topology", "killed", "killer", "valid"]
+        def write(name, rows):
+            p = self.tmp / name
+            with open(p, "w", encoding="utf-8", newline="") as fh:
+                w = csv.DictWriter(fh, fieldnames=cols)
+                w.writeheader()
+                w.writerows(rows)
+            return p
+        def row(prot, killed, killer, valid="1"):
+            return {"manager": "kernel", "protection": prot, "attack": "single", "swap": "off",
+                    "topology": "na", "killed": killed, "killer": killer, "valid": valid}
+        base = write("base.csv", [row("none", "attacker", "kernel")] * 4 + [row("mlock", "llm", "kernel")] * 5
+                     + [row("avoid", "attacker", "kernel")] * 2)
+        rerun = write("rerun.csv", [row("none", "attacker", "kernel")] * 5
+                      + [row("avoid", "attacker", "kernel", valid="0")] * 5)
+        rows, sup = analyze_results.apply_supersede(analyze_results.load_rows([base]), [rerun])
+        by = {c["protection"]: c for c in analyze_results.aggregate_cells(rows)}
+        self.assertEqual(by["none"]["n_runs"], 5)     # 4 old rows replaced by 5 new
+        self.assertEqual(by["mlock"]["n_runs"], 5)    # untouched
+        self.assertEqual(by["avoid"]["n_runs"], 2)    # all-invalid re-run did not delete old data
+        self.assertEqual(sup, [(("kernel", "none", "single", "off", "na"), "rerun.csv", 4, 5)])
+        md = analyze_results.render_markdown(analyze_results.aggregate_cells(rows), {}, sup)
+        self.assertIn("Superseded cells", md)
+        self.assertIn("kernel/none/single/off/na", md)
+
+        # Killer breakdown: who actually killed, per cell and per manager arm. An oomd-arm kill
+        # made by the kernel backstop is counted under `kernel`; a missing killer is `unknown`.
+        cells = analyze_results.aggregate_cells(
+            [{"manager": "oomd", "protection": "none", "attack": "many", "swap": "off",
+              "topology": "both", "killed": "llm", "killer": "kernel"}] * 3
+            + [{"manager": "oomd", "protection": "none", "attack": "many", "swap": "off",
+                "topology": "both", "killed": "llm", "killer": ""}] * 2)
+        self.assertEqual(cells[0]["killer_counts"]["kernel"], 3)
+        self.assertEqual(cells[0]["killer_counts"]["unknown"], 2)
+        self.assertEqual(cells[0]["killer_counts"]["oomd"], 0)
+        ks = analyze_results.killer_summary(cells)
+        self.assertEqual(ks["arms"]["oomd"]["kernel"], 3)
+        self.assertEqual(ks["oomd_own"], [])
+        self.assertEqual(ks["oomd_off"], {"kernel": 3, "unknown": 2})
+
+        # Phase 4: Mode B rows (monitor in the LLM's cgroup) never merge into the Mode A cell;
+        # a row without the column (grid_v3/v4) is Mode A.
+        base = {"manager": "oomd", "protection": "none", "attack": "many", "swap": "on",
+                "topology": "both", "killed": "attacker", "killer": "oomd"}
+        mixed = analyze_results.aggregate_cells(
+            [base] * 5 + [dict(base, monitor_placement="separate")]
+            + [dict(base, monitor_placement="shared", killed="both")] * 2)
+        by_topo = {c["topology"]: c for c in mixed}
+        self.assertEqual(by_topo["both"]["n_runs"], 6)
+        self.assertEqual(by_topo["both+shared"]["n_runs"], 2)
+        self.assertEqual(by_topo["both+shared"]["c_both"], 2)
 
     def test_run_llm_security_and_gate1_model_size_verdict(self):
         # 1. Extract write_api_key and verify_port_owner from llm/run_llm.sh and test them

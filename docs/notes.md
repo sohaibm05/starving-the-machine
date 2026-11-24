@@ -105,3 +105,61 @@ In `src/core/cgroup.c` and `src/oom/oomd-util.c` (`oomd_fetch_cgroup_oom_context
 - **Cross-User Localhost Isolation (`llm/run_llm.sh`):** Because the unprivileged attacker runs in `user.slice` on the same host (`127.0.0.1`), `llm/run_llm.sh` hardens `llama-server` by:
   1. Verifying `127.0.0.1:${PORT}` is not already bound before launching `llama-server`, and then verifying in `/proc/<pid>/fd` + `/proc/net/tcp` that the listening socket inode belongs to `llama-server`'s PID (preventing port squatting, exit code `4` on failure).
   2. Generating a per-run random 256-bit secret key in `${STATE_DIR}/api.key` with mode `0600` (readable only by `llm-svc`), passing `--api-key-file` to `llama-server`, and sending `Authorization: Bearer <key>` on supervisor `/completion` requests so the attacker UID cannot query or interfere with the server.
+
+---
+
+## 6. Phase 3 — Source + Live Confirmation of §3/§4 (Track A, issues #19 & #25)
+
+Confirms the **hypothesized** claims in §3 (oomd victim selection) and §4 (`ManagedOOMPreference` ownership) against the **actual systemd v259 source** (`src/oom/oomd-util.c`, `src/oom/oomd-util.h`, tag `v259`) and a **live check on the VM** (`systemd 259.9-0ubuntu0.1`). Exact line numbers need `grep -n` on a v259 checkout; function names and verbatim logic are below.
+
+### 6.1 `ManagedOOMPreference` ownership rule (#25) — CONFIRMED: `avoid` **is** honored for `starving-llm.service`
+
+`oomd_fetch_cgroup_oom_preference(OomdCGroupContext *ctx, const char *prefix)` — `src/oom/oomd-util.c`:
+- Rejects cgroups not under `prefix` (`path_startswith(...)` → `-EINVAL`).
+- Reads the cgroup **directory owner**: `cg_get_owner(ctx->path, &uid)`.
+- Ownership gate (verbatim logic):
+  ```c
+  if (uid != 0) {
+          uid_t prefix_uid;
+          cg_get_owner(prefix, &prefix_uid);
+          if (uid != prefix_uid) { ctx->preference = MANAGED_OOM_PREFERENCE_NONE; return 0; }
+  }
+  r = cg_get_xattr_bool(ctx->path, "user.oomd_avoid");  /* -> AVOID */
+  r = cg_get_xattr_bool(ctx->path, "user.oomd_omit");   /* -> OMIT (applied after, so OMIT wins) */
+  ```
+  Header doc (`oomd-util.h`): *"If the cgroup is owned by root, or the cgroups represented by ctx and prefix are owned by the same user, then set ctx->preference using the user.oomd_avoid and user.oomd_omit xattrs. Otherwise, set ctx->preference to MANAGED_OOM_PREFERENCE_NONE."*
+
+**Rule:** the xattr is honored **iff the cgroup owner is uid 0 (root) OR equals the prefix cgroup's owner.** The forced-`NONE` path fires only for a *non-root* owner that differs from the prefix owner. (This is the later, broadened rule — not the original root-owned-only one CLAUDE.md worried about.)
+
+**Live on the VM — does `starving-llm.service` qualify?**
+- The unit sets **no `Delegate=`** (`grep -i delegate` on the unit → none), so systemd does **not** chown the service cgroup to `User=llm-svc`.
+- `stat -c %U /sys/fs/cgroup/system.slice/starving-llm.service` → **`root` (uid 0)**.
+- `getfattr -n user.oomd_avoid` on that cgroup → **`user.oomd_avoid="1"`** (systemd set it from the drop-in).
+- Hence the `uid != 0` gate is skipped, the `user.oomd_avoid="1"` xattr is read, and `ManagedOOMPreference=avoid` **is honored**.
+
+> **Flag vs CLAUDE.md integrity check #4:** CLAUDE.md warns the avoid arm "may silently do nothing under oomd" if the root-only rule applied on the pinned systemd version. On **v259 the rule is root-OR-same-owner**, and the service cgroup is **root-owned**, so the worry **does not bite — the oomd `avoid` arm is active, not a no-op.** It would become a no-op only if the unit set `Delegate=yes` (which chowns the cgroup to the non-root `llm-svc`); it does not. **Trust the oomd `avoid` cells.**
+
+### 6.2 oomd victim selection (#19) — CONFIRMED: highest-`pgscan`-rate descendant cgroup
+
+Comparator `compare_pgscan_rate_and_memory_usage` — `src/oom/oomd-util.h` (verbatim):
+```c
+r = CMP((*c1)->preference, (*c2)->preference);   /* preference band first; AVOID enum largest -> sorts LAST */
+if (r != 0) return r;
+diff1 = oomd_pgscan_rate(*c1); diff2 = oomd_pgscan_rate(*c2);
+r = CMP(diff2, diff1);                            /* pgscan RATE descending: highest reclaim first */
+if (r != 0) return r;
+return CMP((*c2)->current_memory_usage, (*c1)->current_memory_usage);  /* tie-break: usage descending */
+```
+Header comment: *"The compare functions will sort from largest to smallest, putting all the contexts with 'avoid' at the end."* `oomd_pgscan_rate(c)` = `c->pgscan - c->last_pgscan` (clamped ≥ 0).
+- `oomd_sort_cgroup_contexts()` **excludes OMIT** before sorting (`if (preference == MANAGED_OOM_PREFERENCE_OMIT) continue;`) and only considers cgroups under `prefix`.
+- `oomd_kill_by_pgscan_rate()` kills the **first** candidate (recursive kill of that cgroup's subtree), skipping only cgroups with **both** `pgscan == 0` **and** `current_memory_usage == 0`.
+
+> **Correction to the open question in §3 item 4:** there is **NO explicit `memory.min`/`memory.low` handling in oomd victim selection.** Both fields are read into `OomdCGroupContext` (`oomd_cgroup_context_acquire`) but **no comparator or filter uses them to skip or deprioritize a candidate.** So `MemoryMin=` does **not** make oomd deprioritize the LLM directly. Its effect is **indirect**: `memory.min` protects the LLM's clean pages from reclaim → the LLM cgroup's `pgscan` rate drops → its selection priority falls.
+
+**Live confirmation (matches the source):** `oomd/none/single/off/both` → LLM `pgscanΔ=792256`, oomd killed the attacker's high-`pgscan` user slice. `oomd/memory_min/...` → LLM `pgscanΔ=0` (pages protected), oomd again killed the attacker. The protection acts **through `pgscan`**, exactly as the source predicts — not through any oomd-side `memory.min` rule.
+
+### 6.3 Symbol / location corrections for §3
+- §3 item 2 names `oomd_cgroup_context_compare_pgscan`; the actual v259 symbol is **`compare_pgscan_rate_and_memory_usage`** (in `oomd-util.h`), invoked via `oomd_sort_cgroup_contexts()` → `oomd_kill_by_pgscan_rate()`.
+- The kill **message** (`"Killed %s due to memory pressure for %s being … with reclaim activity"`) is in `src/oom/oomd-manager.c`, not `oomd-util.c` (cited in `harness/parse_kills.py`).
+
+**Net:** §3 and §4's model holds. The one substantive refinement is §6.2 — `memory.min`'s oomd effect is **indirect via `pgscan`**, which the live grid data confirms — and the §6.1 flag that the `avoid` arm is genuinely active on this build.

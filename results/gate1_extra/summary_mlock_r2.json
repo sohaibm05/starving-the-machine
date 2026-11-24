@@ -1,0 +1,21 @@
+{
+  "pid": 239819,
+  "load_mode": "mlock",
+  "samples": 46,
+  "survived": true,
+  "median_tokens_per_sec": 11.79,
+  "min_tokens_per_sec": 3.17,
+  "initial_VmRSS_kB": 1206692,
+  "min_VmRSS_kB": 1200112,
+  "VmRSS_shrink_kB": 6580,
+  "RssFile_shrink_kB": 6632,
+  "max_VmLck_kB": 1085328,
+  "initial_oom_score": 867,
+  "min_oom_score": 866,
+  "oom_score_drop": 1,
+  "cgroup_pgscan_delta": 9821,
+  "cgroup_pgmajfault_delta": 79,
+  "proc_majflt_delta": 53,
+  "max_psi_some_avg10": 0.0,
+  "max_psi_full_avg10": 0.0
+}

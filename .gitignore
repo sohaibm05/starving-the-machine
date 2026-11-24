@@ -22,7 +22,18 @@ build/
 __pycache__/
 *.pyc
 
+# Compiled attacker hogs (built on the VM via attacker/Makefile)
+/attacker/hog_single
+/attacker/hog_many
+
 # Editor / OS
 .vscode/
 .idea/
 .DS_Store
+
+# Sohaib's personal journal / demo materials (not graded code)
+sohaibs-journal/
+
+# grid run working artifacts (not deliverables)
+results/*.checkpoint.csv
+results/*.bak

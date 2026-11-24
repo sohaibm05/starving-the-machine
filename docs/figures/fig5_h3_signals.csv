@@ -1,0 +1,5 @@
+swap,protection,n,median_oom_score,median_pgscan
+off,none,39,718.0,633167.0
+off,mlock,40,867.0,448.0
+on,none,25,722.0,534780.0
+on,mlock,25,824.0,31943.0

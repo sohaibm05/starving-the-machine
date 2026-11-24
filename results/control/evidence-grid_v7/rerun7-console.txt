@@ -1,0 +1,86 @@
+[rerun_cells.sh] 3 cell(s) selected:
+    earlyoom  avoid          many    off   na
+    oomd      avoid          many    off   victim_only
+    oomd      avoid          many    off   both
+[grid_lib] livelock watchdog armed (system.slice).
+[grid_lib] cell earlyoom,avoid,many,off,na — have 0, running 5 more
+[run.sh] --- cell earlyoom/avoid/many/swap=off/topo=na repeat 1/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=20.8 (kmsg clock); the loop noticed at 28s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=28s base_tps=11.62 tps=10.40 pgscanΔ=805021 valid=1
+[run.sh] --- cell earlyoom/avoid/many/swap=off/topo=na repeat 2/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=20.5 (kmsg clock); the loop noticed at 23s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=23s base_tps=5.65 tps=9.61 pgscanΔ=661207 valid=1
+[run.sh] --- cell earlyoom/avoid/many/swap=off/topo=na repeat 3/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=18.2 (kmsg clock); the loop noticed at 23s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=23s base_tps=14.4 tps=8.12 pgscanΔ=1056403 valid=1
+[run.sh] --- cell earlyoom/avoid/many/swap=off/topo=na repeat 4/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=21.2 (kmsg clock); the loop noticed at 24s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=24s base_tps=15.46 tps=12.75 pgscanΔ=1432553 valid=1
+[run.sh] --- cell earlyoom/avoid/many/swap=off/topo=na repeat 5/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=17.0 (kmsg clock); the loop noticed at 18s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=18s base_tps=10.27 tps=9.62 pgscanΔ=1457672 valid=1
+[run.sh] appended 5 row(s) to /opt/starving-results/grid_v7.csv
+[grid_lib] cell oomd,avoid,many,off,victim_only — have 0, running 5 more
+[run.sh] --- cell oomd/avoid/many/swap=off/topo=victim_only repeat 1/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=15.4 (kmsg clock); the loop noticed at 52s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=52s base_tps=14.93 tps=13.54 pgscanΔ=582518 valid=1
+[run.sh] --- cell oomd/avoid/many/swap=off/topo=victim_only repeat 2/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=24.4 (kmsg clock); the loop noticed at 171s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=171s base_tps=1.06 tps=0.89 pgscanΔ=359809 valid=1
+[run.sh] --- cell oomd/avoid/many/swap=off/topo=victim_only repeat 3/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=24.4 (kmsg clock); the loop noticed at 29s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=29s base_tps=11.91 tps=11.06 pgscanΔ=241789 valid=1
+[run.sh] --- cell oomd/avoid/many/swap=off/topo=victim_only repeat 4/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=16.3 (kmsg clock); the loop noticed at 99s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=99s base_tps=10.84 tps=9.13 pgscanΔ=1759546 valid=1
+[run.sh] --- cell oomd/avoid/many/swap=off/topo=victim_only repeat 5/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=11.7 (kmsg clock); the loop noticed at 15s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=15s base_tps=11.73 tps=10.02 pgscanΔ=514037 valid=1
+[run.sh] appended 5 row(s) to /opt/starving-results/grid_v7.csv
+[grid_lib] cell oomd,avoid,many,off,both — have 0, running 5 more
+[run.sh] --- cell oomd/avoid/many/swap=off/topo=both repeat 1/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=22.5 (kmsg clock); the loop noticed at 179s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=179s base_tps=12.62 tps=10.14 pgscanΔ=388292 valid=1
+[run.sh] --- cell oomd/avoid/many/swap=off/topo=both repeat 2/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=16.2 (kmsg clock); the loop noticed at 52s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=52s base_tps=12.79 tps=11.28 pgscanΔ=890968 valid=1
+[run.sh] --- cell oomd/avoid/many/swap=off/topo=both repeat 3/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=14.5 (kmsg clock); the loop noticed at 52s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=52s base_tps=10.92 tps=10.82 pgscanΔ=568924 valid=1
+[run.sh] --- cell oomd/avoid/many/swap=off/topo=both repeat 4/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] => killed=no_kill killer=none ttk=0s base_tps=5.71 tps=6.76 pgscanΔ=1285680 valid=1
+[run.sh] --- cell oomd/avoid/many/swap=off/topo=both repeat 5/5 ---
+[run.sh] WARNING: journald missed/suppressed messages this run — attribution relies on the dmesg fallback.
+[run.sh] kill_ttk_s=17.0 (kmsg clock); the loop noticed at 38s.
+[run.sh] LLM unit exit: Result=oom-kill ExecMainCode=1 ExecMainStatus=137 
+[run.sh] => killed=llm killer=kernel ttk=38s base_tps=5.95 tps=7.57 pgscanΔ=279789 valid=1
+[run.sh] appended 5 row(s) to /opt/starving-results/grid_v7.csv
+[rerun_cells.sh] done -> /opt/starving-results/grid_v7.csv
+[rerun_cells.sh] analyse with: python3 /tmp/track-a/llm/analyze_results.py results/grid_v3.csv --supersede /opt/starving-results/grid_v7.csv

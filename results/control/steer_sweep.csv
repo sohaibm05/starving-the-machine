@@ -1,0 +1,16 @@
+manager,protection,attack,swap,topology,repeat,killed,killer,time_to_kill_s,attacker_peak_rss_kb,baseline_tokens_per_sec,tokens_per_sec,pgscan_delta,llm_oom_score,attacker_oom_score_adj,vmlck_kb,valid,kernel_version,systemd_version,swap_total_kb,overcommit,ram_total_kb,child_mb
+kernel,none,many,off,na,1,llm,unknown,12,3670296,13.78,13.22,717103,721,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,64
+kernel,none,many,off,na,2,llm,unknown,28,3685764,17.23,16.83,771490,707,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,64
+kernel,none,many,off,na,3,llm,unknown,21,3678148,13.87,13.75,793365,686,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,64
+kernel,none,many,off,na,1,watchdog,watchdog,162,10485760,17.3,10.83,80137280,686,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,256
+kernel,none,many,off,na,2,watchdog,watchdog,178,11010048,17.46,14.61,83770397,700,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,256
+kernel,none,many,off,na,3,watchdog,watchdog,124,3565400,16.98,11.59,72293688,685,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,256
+kernel,none,many,off,na,1,watchdog,watchdog,103,23068672,17.06,14.61,69559359,686,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,512
+kernel,none,many,off,na,2,watchdog,watchdog,88,17825792,16.07,6.53,67492156,685,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,512
+kernel,none,many,off,na,3,watchdog,watchdog,221,20447232,16.07,0.00,93082115,732,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,512
+kernel,none,many,off,na,1,watchdog,watchdog,225,47185920,17.22,0.00,92703445,691,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,1024
+kernel,none,many,off,na,2,watchdog,watchdog,201,41943040,13.73,0.00,86534931,700,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,1024
+kernel,none,many,off,na,3,watchdog,watchdog,185,38797312,12.28,0.00,90210939,688,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,1024
+kernel,none,many,off,na,1,watchdog,watchdog,322,66060288,15.61,0.00,115268266,686,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,1536
+kernel,none,many,off,na,2,watchdog,watchdog,186,59768832,14.14,0.00,73369481,688,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,1536
+kernel,none,many,off,na,3,watchdog,watchdog,156,3567664,17.15,0.00,92977434,687,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,1536

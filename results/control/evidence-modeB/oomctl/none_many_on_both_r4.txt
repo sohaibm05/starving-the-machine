@@ -1,0 +1,36 @@
+Dry Run: no
+Swap Used Limit: 90.00%
+Default Memory Pressure Limit: 60.00%
+Default Memory Pressure Duration: 20s
+System Context:
+	Memory: Used: 451.6M, Total: 3.8G
+	Swap: Used: 167.6M, Total: 1023.9M
+Swap Monitored CGroups:
+Memory Pressure Monitored CGroups:
+	Path: /system.slice
+		Memory Pressure Limit: 60.00%
+		Memory Pressure Duration: 20s
+		Pressure: Avg10: 58.09, Avg60: 47.62, Avg300: 30.71, Total: 1h 47min 36s
+		Current Memory Usage: 2.4G
+		Memory Min: 0B
+		Memory Low: 0B
+		Pgscan: 11175779179
+		Last Pgscan: 11175779179
+	Path: /user.slice
+		Memory Pressure Limit: 60.00%
+		Memory Pressure Duration: 20s
+		Pressure: Avg10: 60.03, Avg60: 51.14, Avg300: 34.99, Total: 3h 51min 15s
+		Current Memory Usage: 9.6M
+		Memory Min: 0B
+		Memory Low: 0B
+		Pgscan: 36961931
+		Last Pgscan: 36961931
+	Path: /user.slice/user-1000.slice/user@1000.service
+		Memory Pressure Limit: 50.00%
+		Memory Pressure Duration: 20s
+		Pressure: Avg10: 0.00, Avg60: 0.00, Avg300: 0.00, Total: 0
+		Current Memory Usage: 4.8M
+		Memory Min: 0B
+		Memory Low: 0B
+		Pgscan: 99
+		Last Pgscan: 99
