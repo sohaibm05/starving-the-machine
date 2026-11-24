@@ -48,6 +48,15 @@ Analyse (the exact command, with the re-run files, is in "Reproduce from scratch
 `python3 llm/analyze_results.py results/grid_v3.csv …` → per-cell medians,
 Wilson CIs, and the H1–H5 verdicts (written to `results/grid_v3-analysis.md`).
 
+**What the time-to-kill columns mean, per file.** The harness changed while the data was
+collected, so read these columns by file (details: `results/control/killer-attribution.md`):
+
+| file(s) | `time_to_kill_s` | `kill_ttk_s` |
+| --- | --- | --- |
+| `grid_v2.csv`, `grid_v3.csv`, `grid_v4.csv`, `control/steer_sweep.csv`, `control/modeB.csv` | watch-loop clock read at the top of a tick; can be too SHORT (the watch could end early on a misread attacker probe: sub-cap watchdog rows) or late | — |
+| `grid_v5.csv`, `grid_v6.csv` | clock read after the probes: for LLM deaths an UPPER bound (the loop notices late when it stalls) | — |
+| `grid_v7.csv`, `grid_v8.csv` | as v5/v6 (v8 also has the stale-liveness fix) | attack start → the kernel's kill line, one clock; within 0–2.2 s of systemd's own report |
+
 ## Environment note
 
 Full Ubuntu VM only — **not WSL2** (systemd-oomd needs systemd + cgroup v2 + PSI).

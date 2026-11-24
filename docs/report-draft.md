@@ -300,7 +300,9 @@ thing that contained the respawning many-hog attack.
   minutes late because the loop stalls under the thrash. In grid_v7/v8, `kill_ttk_s` (attack-start
   marker to the kernel's kill line, one clock) is 11.7–24.4 s against recorded values of 15–179 s,
   and systemd's report of each kill comes 0.0–2.2 s after it
-  (`results/control/evidence-grid_v7/xref-output.md`). Earlier grids have only the upper bound.
+  (`results/control/evidence-grid_v7/xref-output.md`). Earlier files have only the loop value,
+  whose meaning changed between grids: too short or late in grid_v2–v4 (and the sweep, Mode B),
+  an upper bound in grid_v5/v6. README, "Running the grid", tabulates it per file.
 - **A harness bug, found and fixed (grid_v7).** The watch loop read the LLM as alive, stalled in
   a forking sampler past the timeout, and recorded one false `no_kill` (`oomd/avoid/both` repeat
   4; systemd logged the kernel kill 16.6 s in). Fixed by probing liveness after the samplers
