@@ -255,8 +255,10 @@ start_manager() {  # starts exactly one manager; sets MANAGER_INVALID=1 on failu
     # rather than `cat /dev/kmsg`: a /dev/kmsg reader that falls behind gets EPIPE, which ends
     # cat; util-linux dmesg retries the read and carries on. Written to /var/tmp (disk), not
     # /tmp (tmpfs on the VM), so the capture does not add memory pressure to the experiment.
+    # stdbuf -oL: line-buffered, so stopping the capture at the end of the watch loses nothing
+    # (into a file, dmesg's stdio output would otherwise be block-buffered).
     KMSG_FILE="/var/tmp/starving-kmsg.$$.txt"
-    dmesg --follow > "${KMSG_FILE}" 2>/dev/null &
+    stdbuf -oL dmesg --follow > "${KMSG_FILE}" 2>/dev/null &
     KMSG_PID=$!
     MANAGER_INVALID=0
     case "${MANAGER}" in
