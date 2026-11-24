@@ -164,6 +164,9 @@ class TestOwnerB(unittest.TestCase):
                 except OSError:
                     pass
                 time.sleep(0.05)
+            # Hold the degraded state for ~6 monitor ticks (0.1 s each): the WARN alerts must
+            # still be emitted once (rising edge), not once per tick.
+            time.sleep(0.6)
             # Trigger LLM_PROCESS_VANISHED
             shutil.rmtree(self.proc_root / str(pid), ignore_errors=True)
 
@@ -177,6 +180,8 @@ class TestOwnerB(unittest.TestCase):
         events = [json.loads(line)["event"] for line in stdout.splitlines() if line.strip().startswith("{")]
         for expected in ("RSS_RECLAIM_DROP", "HIGH_MAJFLT_RATE", "THROUGHPUT_DEGRADED", "LLM_PROCESS_VANISHED"):
             self.assertIn(expected, events, f"Missing monitor rule event {expected} in {events}")
+        for persistent in ("RSS_RECLAIM_DROP", "THROUGHPUT_DEGRADED"):
+            self.assertEqual(events.count(persistent), 1, f"{persistent} should fire on its rising edge only: {events}")
 
     def test_analyze_results_and_hypotheses(self):
         csv_path = self.tmp / "grid_results.csv"

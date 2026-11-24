@@ -84,6 +84,17 @@ static void usage(const char *argv0) {
         argv0, argv0, argv0);
 }
 
+/* Double the block-pointer array. *cap changes ONLY if realloc succeeded: the old code
+ * doubled cap first, so a failed realloc left cap > the real array size and the
+ * --until-killed loop below wrote past its end. Returns 1 on success, 0 = stop growing. */
+static int grow_blocks(unsigned char ***blocks, size_t *cap) {
+    unsigned char **nb = (unsigned char **)realloc(*blocks, *cap * 2 * sizeof(**blocks));
+    if (!nb) return 0;
+    *blocks = nb;
+    *cap *= 2;
+    return 1;
+}
+
 int main(int argc, char **argv) {
     long target_mb = -1;      /* -1 until a positional MB is seen */
     double hold_sec = -1.0;   /* -1 until a positional SECONDS is seen */
@@ -134,12 +145,7 @@ int main(int argc, char **argv) {
 
     /* Allocation phase: 1 MiB at a time, touching each page. */
     for (long i = 0; steps < 0 || i < steps; i++) {
-        if (held == cap) {
-            cap *= 2;
-            unsigned char **nb = (unsigned char **)realloc(blocks, cap * sizeof(*blocks));
-            if (!nb) break;  /* can't track more; hold what we have */
-            blocks = nb;
-        }
+        if (held == cap && !grow_blocks(&blocks, &cap)) break;  /* can't track more; hold what we have */
         unsigned char *b = alloc_touch_mib();
         if (!b) break;       /* allocation refused: hold what we have */
         blocks[held++] = b;
@@ -158,7 +164,7 @@ int main(int argc, char **argv) {
          * so it stays resident and the pressure persists until the manager acts.
          * One of these two paths ends only when we are SIGKILLed. */
         for (;;) {
-            if (held < cap) {
+            if (held < cap || grow_blocks(&blocks, &cap)) {   /* keep growing: double the array when full */
                 unsigned char *b = alloc_touch_mib();
                 if (b) blocks[held++] = b;
             }

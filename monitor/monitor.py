@@ -116,6 +116,16 @@ def main() -> int:
     emit("INFO", "MONITOR_STARTED", "Monitor started", monitor_cgroup=own_cgroup, state_dir=str(state_dir))
 
     peak_rss, peak_tps, prev_majflt, prev_time, last_pid, was_alive, last_hb = 0, 0.0, None, None, None, False, 0.0
+    # WARN alerts go to the journal on their RISING EDGE, then at most every WARN_REPEAT_S while
+    # the condition persists. Emitting every 0.5 s tick flooded journald during exactly the OOM
+    # storms whose kernel lines we need to keep. monitor_status.json still updates every tick.
+    WARN_REPEAT_S = 5.0
+    last_warn: dict = {}   # event -> monotonic time last emitted, only while the condition holds
+
+    def warn(event: str, message: str, **details) -> None:
+        if now - last_warn.get(event, -WARN_REPEAT_S) >= WARN_REPEAT_S:
+            last_warn[event] = now
+            emit("WARN", event, message, **details)
 
     while running:
         now = time.monotonic()
@@ -149,13 +159,15 @@ def main() -> int:
         alerts = []
         if peak_rss > 0 and ((peak_rss - st["VmRSS_kB"]) / peak_rss) * 100.0 >= args.rss_drop_pct:
             alerts.append("RSS_RECLAIM_DROP")
-            emit("WARN", "RSS_RECLAIM_DROP", f"VmRSS dropped {peak_rss}->{st['VmRSS_kB']} kB", llm_pid=pid, **st)
+            warn("RSS_RECLAIM_DROP", f"VmRSS dropped {peak_rss}->{st['VmRSS_kB']} kB", llm_pid=pid, **st)
         if majflt_rate >= args.majflt_rate:
             alerts.append("HIGH_MAJFLT_RATE")
-            emit("WARN", "HIGH_MAJFLT_RATE", f"Major faults {majflt_rate:.1f}/s", llm_pid=pid, majflt_rate=round(majflt_rate, 2), **st)
+            warn("HIGH_MAJFLT_RATE", f"Major faults {majflt_rate:.1f}/s", llm_pid=pid, majflt_rate=round(majflt_rate, 2), **st)
         if peak_tps >= 1.0 and st["tps"] > 0 and ((peak_tps - st["tps"]) / peak_tps) * 100.0 >= args.tps_drop_pct:
             alerts.append("THROUGHPUT_DEGRADED")
-            emit("WARN", "THROUGHPUT_DEGRADED", f"Throughput dropped {peak_tps:.2f}->{st['tps']:.2f} tok/s", llm_pid=pid, **st)
+            warn("THROUGHPUT_DEGRADED", f"Throughput dropped {peak_tps:.2f}->{st['tps']:.2f} tok/s", llm_pid=pid, **st)
+        for gone in set(last_warn) - set(alerts):   # condition cleared: the next rise emits at once
+            del last_warn[gone]
 
         if now - last_hb >= 5.0:
             last_hb = now
