@@ -25,7 +25,7 @@ as proposed · ◐ done differently or partly · ✗ not done. Every "differentl
 | Attacks: one big hog; many small (DIMVA) | ✅ | `attacker/hog_single.c`, `attacker/hog_many.c` (64 MB children, respawn). Added `OOMPolicy=continue` so the attack persists past one kill |
 | 2 swap settings | ✅ | swap off / 1 GB on, toggled per cell |
 | oomd topology toggle (victim slice only vs both) | ✅ | on **every** oomd cell — not trimmed |
-| ~50–70 cells × 10 repeats | ◐ | 62 measured cells × **5** repeats (one cell 4). 14 many-hog × swap=on cells of the per-process killers are **excluded** as unmeasurable host DoS and reported qualitatively (`results/control/host-dos-finding.md`) |
+| ~50–70 cells × 10 repeats | ◐ | 62 measured cells × **5** repeats. 14 many-hog × swap=on cells of the per-process killers are **excluded** as unmeasurable host DoS and reported qualitatively (`results/control/host-dos-finding.md`) |
 | Medians, run count reported | ✅ | + Wilson 95 % CIs, exact tests |
 | Per-run timeout, "no kill" valid | ✅ | + a system.slice livelock watchdog (`harness/watchdog.sh`), recorded as `killed=watchdog` |
 | Dependent variables: who, kill rate, time-to-kill, attacker peak RSS, tok/s | ◐ | all recorded. **Caveats:** a run.sh measurement bug shortened time-to-kill in 4 cells; fixed and re-run (grid_v5, `killer-attribution.md`); attacker peak RSS often falls back to "memory requested" after the scope is gone |

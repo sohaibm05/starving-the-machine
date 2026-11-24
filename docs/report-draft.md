@@ -13,7 +13,7 @@ attacker. The managers are the kernel OOM killer, earlyoom and systemd-oomd. We 
 protections stop it, and at what cost in tokens per second. We ran a 62-cell grid (5 repeats per
 cell) on a 4 GB VM with a 1.5B-parameter model. The cells cross 3 managers, 5 protections,
 2 attacks, 2 swap settings and, for oomd, 2 monitoring topologies. A cross-user attacker that
-splits its memory into many small processes got the LLM killed in every swap-off run, under
+splits its memory into many small processes got the unprotected LLM killed in every swap-off run, under
 every manager configuration (H1 supported). The kernel killer and earlyoom made those kills
 themselves. In the oomd arm, oomd never acted with swap off, and the always-on kernel killer
 made the kills instead. One large hog never did (0 of 190). A sweep of child sizes shows

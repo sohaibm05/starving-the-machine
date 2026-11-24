@@ -25,7 +25,7 @@ it could just `kill -9` the model and the OOM angle would be moot.
 | `harness/` | A | Per-cell runner: snapshot → configure → run → parse kill log → one result row |
 | `llm/` | B | llama.cpp victim (small Q4 GGUF, CPU), mmap and mmap+mlock load modes |
 | `monitor/` | B | Rule-based watcher — a victim process, not a defense being evaluated |
-| `results/` | — | One CSV row per repeat (`grid_v3.csv`: 62 cells, 5 valid repeats in 61 of them and 4 in `kernel/memory_min/single/off`); analysis + H1–H5 verdicts in `grid_v3-analysis.md`; re-runs, controls, evidence and host-DoS / attribution notes in `results/control/` |
+| `results/` | — | One CSV row per repeat (`grid_v3.csv`: 62 cells, 5 valid repeats in 61 of them and 4 in `kernel/memory_min/single/off`, topped up to 5 by the `grid_v4.csv` re-run); analysis + H1–H5 verdicts in `grid_v3-analysis.md`; re-runs, controls, evidence and host-DoS / attribution notes in `results/control/` |
 | `docs/` | — | Proposal, notes, sources |
 | `scripts/` | — | `seed-issues.sh` — creates milestones, labels and task issues |
 
