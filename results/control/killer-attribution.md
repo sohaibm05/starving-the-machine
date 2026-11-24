@@ -313,4 +313,6 @@ Two side findings. (1) The `memory.events oom_kill` counter that run.sh polls (6
 per-unit message above has no such race, so run.sh now also reads the LLM unit's journal, and
 parse_kills turns that message into a kill record (commit `17f02ec`, after grid_v6). (2) The
 recorded time-to-kill of these LLM deaths (15–219 s) is when the stalled loop noticed; the
-logged kills came 2–19 s after the attack started. run.sh now takes ttk from the kill record.
+logged kills came 2–19 s after the attack started. run.sh now also writes `kill_ttk_s` (attack start to
+the kill record, on that record's own clock: a start marker in the kernel log, or wall clock),
+and leaves `time_to_kill_s` meaning "when the loop noticed" in every file.

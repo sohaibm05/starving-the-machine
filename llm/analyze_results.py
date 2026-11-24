@@ -995,11 +995,14 @@ def render_caveats(cells: list[dict], superseded: list[tuple]) -> list[str]:
                    f"the attack ended (a single-hog kill, or oomd's whole-cgroup kill); {n_weak} are many-hog rows "
                    f"whose record is a per-process child kill, which does not by itself rule the artifact out; "
                    f"{n_unk} have no kill record (`killer=unknown`).")
+    # The measured gap is quoted only when grid_v6 (where it was measured) is an input.
+    v6_in = any(f == "grid_v6.csv" for _k, f, _o, _n in superseded)
     out.append("- `time_to_kill_s` is when run.sh's ~1 Hz watch loop NOTICED the outcome, and that loop stalls "
-               "under the thrash. For LLM deaths it can be far later than the kill itself: in grid_v6 the "
-               "logged kill came 2–19 s after the attack started while the recorded values are 15–219 s "
-               "(results/control/evidence-grid_v6/xref-output.md). Read Med TTK of LLM-death cells as an "
-               "upper bound. harness/run.sh now takes ttk from the kill record's own timestamp (later runs).")
+               "under the thrash, so for LLM deaths it is an upper bound on the time to the kill"
+               + (": in grid_v6 the logged kill came 2–19 s after the attack started while the recorded "
+                  "values are 15–219 s (results/control/evidence-grid_v6/xref-output.md)" if v6_in else "")
+               + ". Files written by the current harness/run.sh also have `kill_ttk_s`, the time from the "
+               "attack start to the kill record itself, on the record's own clock.")
     out.append("- The grid's `tokens_per_sec` is a median over an attack window that ends at the kill, so it "
                "dilutes the reclaim slowdown; H5's primary evidence is the Gate 1 premise runs.")
     if thin:

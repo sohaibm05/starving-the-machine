@@ -1,4 +1,4 @@
-# Viva prep — 21 questions
+# Viva prep — 22 questions
 
 Each answer is 3–5 sentences and cites the file or source to point at. "Source" means the
 upstream code: kernel `mm/oom_kill.c`, systemd v259 `src/oom/`, llama.cpp `src/llama-mmap.cpp`
@@ -170,3 +170,14 @@ INCONCLUSIVE for that reason (`results/v1/README.md`, "Verdict logic"). The exam
 reading is defensible, so we do not claim H3 *supported*: we report the kill-rate test as
 uninformative and the two signals it rests on as measured (oom_score 867 vs 715 swap off,
 824 vs 722 on; pgscan 27k vs 630k; `docs/figures/fig5`). Q20 says what design would test it.
+
+**22. You added 2 Gate 1 runs per mode after seeing p = 0.10. Isn't that p-hacking?**
+It would be if we had kept adding runs until p dropped. We didn't: 0.10 was not a near miss but
+the *floor* of an exact test at 3 vs 3, so that design could never reach 0.05 whatever the data.
+The extension was fixed in advance and written down before it ran: exactly 2 more per mode, with
+the p it would allow if separation held (analyzer text, commit `70454f1`, Nov 23; command in
+`docs/overnight-log.md`, `c961b26`; runs on Nov 24, `7fce234`). It was one extension, not a loop.
+Even counting it as two looks and halving alpha, 0.0079 < 0.025. And the outcome is complete
+separation: all 10 runs, every mmap run slower than every mlock run, so no ordering of results
+is borderline. The honest caveats are elsewhere: the two batches ran ten days apart (same
+scripts, byte-identical), and mlock's figure is its baseline (Q10).

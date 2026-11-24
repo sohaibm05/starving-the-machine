@@ -136,11 +136,18 @@ mkdir -p "$(dirname "${OUT}")"
 # ran (monitor_placement, Phase 4 Mode B).
 LEGACY_HEADER="manager,protection,attack,swap,topology,repeat,killed,killer,time_to_kill_s,attacker_peak_rss_kb,baseline_tokens_per_sec,tokens_per_sec,pgscan_delta,llm_oom_score,attacker_oom_score_adj,vmlck_kb,valid,kernel_version,systemd_version,swap_total_kb,overcommit,ram_total_kb"
 MP_HEADER="${LEGACY_HEADER},monitor_placement"            # grid_v5, modeB.csv (23 columns)
-# New files (26 columns) also record, per row: the kernel OOM-kill count in the LLM's cgroup
-# during the run (memory.events oom_kill — survives a lost kernel log line), the LLM unit's
-# systemd Result, and the attacker's progress-file total (memory REQUESTED, not resident).
-CSV_HEADER="${MP_HEADER},llm_cg_oom_kill,llm_unit_result,attacker_requested_kb"
-SCHEMA=new   # which columns this file takes: legacy | mp | new (row_extra below)
+# grid_v6 (26 columns) also records, per row: llm_cg_oom_kill = the kernel OOM kills in the
+# LLM's cgroup that the ~1 Hz watch loop SAW (memory.events oom_kill). A LOWER BOUND: the loop
+# stalls and the cgroup vanishes with the unit, so it can read 0 for a real kernel kill (11 of
+# 15 in grid_v6). llm_unit_result (systemd's Result, "oom-kill" for any OOM kill) and the
+# killer column (which also reads systemd's per-unit message) are the reliable signals. Then
+# attacker_requested_kb = the hog's progress-file total (memory REQUESTED, not resident).
+V6_HEADER="${MP_HEADER},llm_cg_oom_kill,llm_unit_result,attacker_requested_kb"
+# New files (27 columns) add kill_ttk_s: seconds from the attack start to the decisive kill,
+# both read on the kill record's OWN clock (see the attribution step). time_to_kill_s keeps one
+# meaning in every file: when run.sh's watch loop NOTICED the outcome (late if the loop stalled).
+CSV_HEADER="${V6_HEADER},kill_ttk_s"
+SCHEMA=new   # which columns this file takes: legacy | mp | v6 | new (row_extra below)
 # Never append rows of a different schema onto a file (the column count would differ and
 # silently corrupt the CSV). An older file keeps its own columns; the new ones are dropped.
 # A legacy 22-column file only ever holds Mode A (separate) rows.
@@ -148,6 +155,8 @@ if [[ -s "${OUT}" ]]; then
     existing_hdr="$(head -1 "${OUT}")"
     if [[ "${existing_hdr}" == "${CSV_HEADER}" ]]; then
         :
+    elif [[ "${existing_hdr}" == "${V6_HEADER}" ]]; then
+        SCHEMA=v6
     elif [[ "${existing_hdr}" == "${MP_HEADER}" ]]; then
         SCHEMA=mp
     elif [[ "${existing_hdr}" == "${LEGACY_HEADER}" && "${MONITOR_PLACEMENT}" == "separate" ]]; then
@@ -306,7 +315,7 @@ attacker_cmd() {
 run_repeat() {
     local repeat="$1"
     echo "[run.sh] --- cell ${MANAGER}/${PROTECTION}/${ATTACK}/swap=${SWAP}/topo=${TOPOLOGY} repeat ${repeat}/${REPEATS} ---"
-    local killed="no_kill" killer="" ttk=0 valid=1
+    local killed="no_kill" killer="" ttk=0 valid=1 kill_ttk=""
     local baseline_tps=0 tps=0 pgscan_delta=0 llm_oom=0 atk_adj=0 atk_peak_kb=0 vmlck_kb=0
 
     clean_state
@@ -416,6 +425,11 @@ run_repeat() {
     # attack and favouring the defender (the attacker scope emptied in 12-27s). A persistent
     # cross-user attacker does not behave that way; `continue` lets the manager keep making the
     # kill decision against a respawning attack, which is the behaviour we are actually studying.
+    # Mark the attack start on BOTH clocks a kill record can carry, so kill_ttk_s never mixes
+    # clocks: a line in the kernel log (its printk stamp = the clock of dmesg kill lines) and the
+    # wall clock (= the journal's receipt time of systemd/oomd/earlyoom lines). Both builtins.
+    local start_mark="starving-attack-start $$-${repeat}" t0_real="${EPOCHREALTIME}"
+    echo "${start_mark}" > /dev/kmsg 2>/dev/null
     # shellcheck disable=SC2046
     systemd-run --uid="${AUID}" --gid="${AGID}" --slice="${ATTACKER_SLICE}" \
         -p OOMPolicy=continue \
@@ -439,11 +453,6 @@ run_repeat() {
 
     # (f) watch ~1 Hz until first LLM/monitor kill, attacker gone, or timeout
     local t0; t0="$(date +%s)"
-    # The attack start on the KERNEL's clock (seconds since boot, as in dmesg and the journal's
-    # monotonic stamps), read with a builtin. ttk is taken from the decisive kill record's own
-    # timestamp when one exists (see the attribution step): the watch loop can stall for a
-    # minute or more under the thrash, so the tick on which it NOTICES a death can be late.
-    local t0_up _rest; read -r t0_up _rest < /proc/uptime
     local -a tps_samples=()
     # Sample pgscan WHILE the LLM cgroup still exists: reading it after the kill
     # loop (when the victim cgroup has been torn down) returns 0, which is what
@@ -469,6 +478,8 @@ run_repeat() {
         # collect tokens/sec during the attack
         local cur_tps="" tps_mtime=0
         read -r cur_tps 2>/dev/null < "${STATE_DIR}/tokens_per_sec"
+        # One fork per tick (stat), for tok/s freshness only: if it fails or stalls, the sample
+        # is just skipped. The liveness verdicts below use builtins only.
         tps_mtime="$(stat -c %Y "${STATE_DIR}/tokens_per_sec" 2>/dev/null || echo 0)"
         local llm_alive=0 atk_alive=0 mon_alive=1
         [[ -n "${lp}" ]] && kill -0 "${lp}" 2>/dev/null && llm_alive=1
@@ -566,7 +577,7 @@ run_repeat() {
     fi
 
     if [[ "${killed}" != "no_kill" && "${killed}" != "watchdog" ]]; then
-        local _deadline=$(( $(date +%s) + 5 )) kill_mono=""
+        local _deadline=$(( $(date +%s) + 5 )) kill_clock="" kill_t=""
         while :; do
             # Per-manager journal. earlyoom/oomd are NOT the only possible killer in their
             # arm: when the daemon steers off the LLM (or oomd, without swap, never fires)
@@ -593,8 +604,8 @@ run_repeat() {
             # killer = the decisive kill for this victim class (parse_kills.py killer_for:
             # earliest for llm/monitor; oomd's whole-cgroup kill, else the latest, for the
             # attacker); empty if none yet.
-            # --with-time also gives that record's kernel-monotonic time (seconds since boot).
-            IFS=$'\t' read -r killer kill_mono < <(python3 "${SCRIPT_DIR}/parse_kills.py" --input "${jfile}" \
+            # --with-time also gives that record's clock ("kmsg" | "realtime") and time.
+            IFS=$'\t' read -r killer kill_clock kill_t < <(python3 "${SCRIPT_DIR}/parse_kills.py" --input "${jfile}" \
                 --dmesg "${dfile}" --attacker-uid "${AUID}" --killer-for "${killed}" --with-time 2>/dev/null)
             # oomd arm, attacker gone, but only kernel child kills seen so far: dmesg has them at
             # once, while oomd's own "Killed …scope" line comes later through journald (which
@@ -618,14 +629,18 @@ run_repeat() {
         # `unknown` — do NOT guess the armed manager.
         [[ -z "${killer}" ]] && killer="unknown"
 
-        # Time-to-kill from the decisive record's own kernel timestamp, when it has one: the
-        # loop's ttk is when the (possibly stalled) loop NOTICED the death, an upper bound.
-        if [[ -n "${kill_mono}" ]]; then
-            local ttk_rec; ttk_rec="$(awk -v k="${kill_mono}" -v s="${t0_up}" 'BEGIN{d=k-s; if (d>=0) printf "%d", d+0.5}')"
-            if [[ -n "${ttk_rec}" ]]; then
-                (( ttk - ttk_rec > 5 )) && echo "[run.sh] ttk from the kill record: ${ttk_rec}s (the loop noticed at ${ttk}s)."
-                ttk="${ttk_rec}"
-            fi
+        # kill_ttk_s: attack start -> decisive kill, on the record's own clock. kmsg: the start
+        # marker's printk stamp in this run's kernel log; realtime: the wall-clock start.
+        # Left empty (never guessed) if there is no record, no marker, or it comes out negative.
+        local kill_start=""
+        case "${kill_clock}" in
+            kmsg)     kill_start="$(awk -v m="${start_mark}" 'index($0, m) {
+                          sub(/^\[ */, ""); sub(/\].*/, ""); print; exit }' "${dfile}")" ;;
+            realtime) kill_start="${t0_real}" ;;
+        esac
+        if [[ -n "${kill_start}" && -n "${kill_t}" ]]; then
+            kill_ttk="$(awk -v k="${kill_t}" -v s="${kill_start}" 'BEGIN{d=k-s; if (d>=0) printf "%.1f", d}')"
+            [[ -n "${kill_ttk}" ]] && echo "[run.sh] kill_ttk_s=${kill_ttk} (${kill_clock} clock); the loop noticed at ${ttk}s."
         fi
 
         # When the LLM died, log its unit's own exit info (console only — CSV schema
@@ -655,7 +670,8 @@ run_repeat() {
     # (h) one CSV row, in this file's schema (see the header check at the top)
     local row_extra=""
     case "${SCHEMA}" in
-        new) row_extra=",${MONITOR_PLACEMENT},${llm_cg_oom_kill},${llm_result:-unknown},${atk_req_kb:-0}" ;;
+        new) row_extra=",${MONITOR_PLACEMENT},${llm_cg_oom_kill},${llm_result:-unknown},${atk_req_kb:-0},${kill_ttk}" ;;
+        v6)  row_extra=",${MONITOR_PLACEMENT},${llm_cg_oom_kill},${llm_result:-unknown},${atk_req_kb:-0}" ;;
         mp)  row_extra=",${MONITOR_PLACEMENT}" ;;
     esac
     printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \

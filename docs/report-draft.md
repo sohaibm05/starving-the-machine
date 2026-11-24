@@ -300,21 +300,22 @@ thing that contained the respawning many-hog attack.
 - **Time-to-kill of LLM deaths is when the watch loop noticed, not when the kill happened.**
   The loop stalls under the thrash: in grid_v6 the kernel logged the LLM kill 2–19 s after the
   attack started, while run.sh recorded 15–219 s (`evidence-grid_v6/xref-output.md`). Treat
-  LLM-death ttk in all grids as an upper bound. run.sh now takes ttk from the kill record.
+  LLM-death ttk in all grids as an upper bound. New files from run.sh also carry `kill_ttk_s`,
+  measured from the kill record on its own clock (not yet produced by a VM run).
 - Many-hog × swap-on under the per-process killers: excluded, qualitative only.
 - Two wedges the watchdog did not break: `oomd/memory_min/single/on/both` repeat 5 (6,382 s) and,
   in grid_v6, `kernel/none/many/off` repeat 4, whose attacker scope lived 5,039 s after the LLM
   died.
 - oomd `victim_only` monitors the whole of system.slice, OS services included. Mode B shows
   oomd will then kill journald and snapd.
-- `attacker_peak_rss_kb` has **old semantics in every committed file** (grid_v2–v5,
+- `attacker_peak_rss_kb` has **old semantics in every committed file except grid_v6** (grid_v2–v5,
   `steer_sweep.csv`, `modeB.csv`). It was the scope's `memory.peak`, read once after the run.
   When the scope was already gone, it fell back to the hog's progress file, which is memory
   *requested* (children × child size, up to 66 GB in the sweep), not resident memory.
   The "~3.5 GB median attacker peak" figure (§5.2) is therefore a rough one. `harness/run.sh`
   now samples the scope's `memory.current` every tick and keeps the maximum, with no
   fallback. Memory requested goes to a separate `attacker_requested_kb` column. Both apply
-  only to files written with the 26-column header (none committed yet).
+  only to files written with the 26- or 27-column header (grid_v6 is the first).
 - One VM, one model, one kernel and systemd version; results may not transfer.
 
 ## 8. Related work

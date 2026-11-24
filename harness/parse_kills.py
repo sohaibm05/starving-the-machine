@@ -198,6 +198,13 @@ def parse_entries(entries, attacker_uid: int | None = None) -> list[dict]:
 
     def add(rec: dict) -> None:
         rec["mono_us"] = mono   # kernel-monotonic stamp, for ordering (entry_mono_us)
+        # For time-to-kill, say WHICH clock the record's time is on (never mix clocks):
+        # "kmsg" = the kernel's printk stamp (dmesg, or _SOURCE_MONOTONIC_TIMESTAMP of a kernel
+        # journal entry); otherwise the journal's wall-clock receipt time ("realtime").
+        src = e.get("_SOURCE_MONOTONIC_TIMESTAMP")
+        rec["kmsg_us"] = int(src) if src not in (None, "") else None
+        real = e.get("__REALTIME_TIMESTAMP")
+        rec["real_us"] = int(real) if real not in (None, "") else None
         records.append(rec)
 
     for e in entries:
@@ -358,6 +365,16 @@ def decisive_record(records: list[dict], killed: str) -> dict | None:
     return matching[-1] if matching else None
 
 
+def record_time(rec: dict | None) -> tuple[str, str]:
+    """(clock, seconds) for a kill record: the kernel's printk clock if it has one, else the
+    journal's wall clock. run.sh subtracts an attack-start time taken on the SAME clock."""
+    if rec and rec.get("kmsg_us") is not None:
+        return "kmsg", f"{rec['kmsg_us'] / 1e6:.3f}"
+    if rec and rec.get("real_us") is not None:
+        return "realtime", f"{rec['real_us'] / 1e6:.3f}"
+    return "", ""
+
+
 def dedup_records(records: list[dict]) -> list[dict]:
     """Drop duplicate kills — the SAME kill can appear in both the journal and the dmesg
     fallback. Key on the identifying fields; keep the first occurrence.
@@ -400,8 +417,8 @@ def main(argv=None) -> int:
                     help="print only the killer of the decisive record for this killed category "
                          "(killer_for; empty line if none) instead of the JSON records")
     ap.add_argument("--with-time", action="store_true",
-                    help="with --killer-for: also print that record's kernel-monotonic time in "
-                         "seconds since boot (tab-separated; empty if the record has none)")
+                    help="with --killer-for: also print the record's clock and time, tab-separated: "
+                         "'kmsg <sec since boot, printk clock>' or 'realtime <epoch sec>' (empty if none)")
     args = ap.parse_args(argv)
 
     records: list[dict] = []
@@ -434,8 +451,7 @@ def main(argv=None) -> int:
         rec = decisive_record(records, args.killer_for)
         killer = rec.get("killer", "") if rec else ""
         if args.with_time:
-            mono = rec.get("mono_us") if rec else None
-            print(f"{killer}\t{mono / 1e6:.3f}" if mono is not None else f"{killer}\t")
+            print("\t".join([killer, *record_time(rec)]))
         else:
             print(killer)
         return 0

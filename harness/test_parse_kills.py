@@ -394,7 +394,15 @@ class TestSystemdUnitVerdict(unittest.TestCase):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 parse_kills.main(["--input", j, "--attacker-uid", "1001", "--killer-for", "llm", "--with-time"])
-        self.assertEqual(out.getvalue().strip().split("\t"), ["kernel", "812.500"])
+        # A systemd unit message has no kernel printk stamp: its time is the journal's wall clock.
+        self.assertEqual(out.getvalue().strip().split("\t"), ["kernel", "realtime", "1763200000.000"])
+
+    def test_record_time_uses_the_records_own_clock(self):
+        dmesg = parse_kills.parse_entries(parse_kills.read_dmesg_stream(iter(TestEarliestKiller.DMESG_LLM)),
+                                          attacker_uid=1001)
+        self.assertEqual(parse_kills.record_time(parse_kills.decisive_record(dmesg, "llm")),
+                         ("kmsg", "290.000"))
+        self.assertEqual(parse_kills.record_time(None), ("", ""))
 
 
 if __name__ == "__main__":
