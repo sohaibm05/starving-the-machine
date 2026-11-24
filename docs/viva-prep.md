@@ -69,7 +69,7 @@ backstop (90) or the watchdog (2). earlyoom made 62 of its arm's 70 kills
 **9. Why is H3 inconclusive if mlock clearly changes both signals?**
 H3's falsifier is about kill rates, and ours are saturated: attack × swap alone fix them at
 0 or 1, so mlock − none is 0.0 under every manager. The signals do move as predicted. mlock
-raises the live `oom_score` (867 vs 715 swap off, 824 vs 722 swap on) and cuts the LLM cgroup's
+raises the live `oom_score` (867 vs 718 swap off, 824 vs 722 swap on) and cuts the LLM cgroup's
 pgscan (27k vs 630k). We report the mechanism as supported at the signal level and the
 hypothesis as inconclusive, rather than overclaim.
 
@@ -168,7 +168,7 @@ kill rate is pinned at 1.0 (many-hog, swap off: none 5/5 and mlock 5/5, all mana
 cannot. Our first analysis did call H3 FALSIFIED from those zeros, and we changed it to
 INCONCLUSIVE for that reason (`results/v1/README.md`, "Verdict logic"). The examiner's strict
 reading is defensible, so we do not claim H3 *supported*: we report the kill-rate test as
-uninformative and the two signals it rests on as measured (oom_score 867 vs 715 swap off,
+uninformative and the two signals it rests on as measured (oom_score 867 vs 718 swap off,
 824 vs 722 on; pgscan 27k vs 630k; `docs/figures/fig5`). Q20 says what design would test it.
 
 **22. You added 2 Gate 1 runs per mode after seeing p = 0.10. Isn't that p-hacking?**

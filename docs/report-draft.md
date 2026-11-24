@@ -1,8 +1,8 @@
 # Starving the Machine: steering Linux OOM managers against a memory-mapped local LLM
 
-*Draft, 2026-11-24. Numbers come from `results/grid_v3-analysis.md` (grid_v3 with the 8 re-run
-cells of grid_v4 superseding theirs) unless another file is cited. `[FIGURE: …]` names a figure
-made by `docs/make_figures.py`; `[PENDING: …]` marks something still to come.*
+*2026-11-24. Numbers come from `results/grid_v3-analysis.md` (grid_v3, with the re-run cells of
+grid_v4–grid_v8 superseding theirs) unless another file is cited. `[FIGURE: …]` names a figure
+made by `docs/make_figures.py`.*
 
 ## Abstract
 
@@ -23,7 +23,7 @@ managers (H4 supported). `memory.min` and `mlock` lost the LLM in every many-hog
 `oom_score_adj` kept it alive, but then no manager contained the attack. The managers did not
 separate on victim rates (H2 inconclusive). They did separate on *who decides*: oomd killed only
 with swap on and the attacker's slice monitored, and it then killed the attacker's whole cgroup.
-mlock raised the LLM's badness score (866 vs 716) and cut its reclaim (27k vs 630k pages
+mlock raised the LLM's badness score (866 vs 724) and cut its reclaim (27k vs 630k pages
 scanned), the inversion H3 predicts. Kill rates were saturated, though, so H3's kill-rate
 falsifier cannot be applied (inconclusive). Reclaim cut the mmapped LLM from 12.2 to a median
 0.41 tok/s, below mlock in every one of 5 + 5 runs (H5 supported, exact Mann-Whitney p = 0.0079;
@@ -113,7 +113,7 @@ Such rows are recorded as `killed=watchdog`, a harness rescue, not a defence.
 exact binomial sign test for paired grid comparisons. Re-run cells replace the originals
 through a supersede list. The original CSV is never edited.
 
-**Integrity controls** (CLAUDE.md). (i) *Not-largest control:* one hog grown past the LLM
+**Integrity controls** (required by the proposal, `docs/proposal.pdf`). (i) *Not-largest control:* one hog grown past the LLM
 (3.53 GB vs 1.21 GB); the kernel killed the hog (`results/control/integrity-checks.md`).
 (ii) The oomd victim rule was checked in source (`docs/notes.md` §6.2) and observed live (§5.6).
 (iii) `ManagedOOMPreference` ownership was checked.
@@ -195,7 +195,7 @@ were measured live during the attack:
 
 | | none (mmap) | mlock |
 | --- | --- | --- |
-| LLM `oom_score` (median) | 716 (swap off 715, on 722) | **866** (off 867, on 824) |
+| LLM `oom_score` (median) | 724 (swap off 718, on 722) | **866** (off 867, on 824) |
 | LLM cgroup pgscan (median) | 630,026 | **27,109** |
 
 [FIGURE: fig5_h3_signals]
@@ -223,7 +223,7 @@ saturate the kill rate would be needed to show it changes who dies.
 
 ### 5.6 oomd can pick the LLM, and with the monitor inside its cgroup it takes the monitor too
 
-CLAUDE.md predicted that oomd would *expose* the mmapped LLM, because it ranks on reclaim. In
+Our proposal predicted that oomd would *expose* the mmapped LLM, because it ranks on reclaim. In
 the grid's `victim_only` cells it never did (0/25). system.slice's full pressure stayed far
 below 60 % (measured peak 38.6 % avg60), and the kernel killed the hog first (median 93–140 s).
 Under `both`, user.slice crossed first and oomd killed the attacker (22–53 s).
@@ -270,7 +270,7 @@ exactly the signal oomd ranks on. mlock reverses both. No setting wins everywher
 
 **Who decides matters more than which daemon is installed.** With swap off, the oomd arm is in
 practice the kernel killer. A study that trusted "the armed manager" as the killer would
-have credited oomd with 73 kernel kills. With swap on, oomd's whole-cgroup kill is the only
+have credited oomd with 90 kernel kills. With swap on, oomd's whole-cgroup kill is the only
 thing that contained the respawning many-hog attack.
 
 **Survival is not service.** Several "LLM survived" outcomes are an LLM producing 0 tok/s
@@ -278,7 +278,7 @@ thing that contained the respawning many-hog attack.
 
 ## 7. Limitations
 
-- N = 5 per cell (3 in the sweep, 3 in Gate 1); CIs are wide. Kill rates are saturated, which
+- N = 5 per cell (3 per size in the sweep, 5 per mode in Gate 1); CIs are wide. Kill rates are saturated, which
   makes H3's falsifier unusable.
 - **A harness measurement bug, found and fixed.** In grid_v3/v4 `run.sh` sometimes ended its
   watch while the attack still ran: short time-to-kill on watchdog rows, and one false
@@ -314,14 +314,14 @@ thing that contained the respawning many-hog attack.
   died.
 - oomd `victim_only` monitors the whole of system.slice, OS services included. Mode B shows
   oomd will then kill journald and snapd.
-- `attacker_peak_rss_kb` has **old semantics in every committed file except grid_v6** (grid_v2–v5,
+- `attacker_peak_rss_kb` has **old semantics in every committed file except grid_v6–v8** (grid_v2–v5,
   `steer_sweep.csv`, `modeB.csv`). It was the scope's `memory.peak`, read once after the run.
   When the scope was already gone, it fell back to the hog's progress file, which is memory
   *requested* (children × child size, up to 66 GB in the sweep), not resident memory.
   The "~3.5 GB median attacker peak" figure (§5.2) is therefore a rough one. `harness/run.sh`
   now samples the scope's `memory.current` every tick and keeps the maximum, with no
   fallback. Memory requested goes to a separate `attacker_requested_kb` column. Both apply
-  only to files written with the 26- or 27-column header (grid_v6 is the first).
+  only to files written with the 26- or 27-column header (grid_v6–v8).
 - One VM, one model, one kernel and systemd version; results may not transfer.
 
 ## 8. Related work

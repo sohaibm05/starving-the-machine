@@ -66,7 +66,7 @@ still to come.
 | --- | --- | --- |
 | **H1** — an unprivileged hog makes ≥1 manager kill the mmapped LLM | **SUPPORTED** | default-arm LLM-kill rates earlyoom 0.333, kernel 0.333, oomd 0.286; 75 of 76 LLM deaths are many-hog × swap=off; single-hog cells: 0 LLM deaths in 189 runs |
 | **H2** — the managers differ in how easily they are steered | **INCONCLUSIVE** | victim rates gap 0.047 (within N=5 noise); the difference is *who decides* (H2 below) |
-| **H3** — mlock inverts across managers | **INCONCLUSIVE** (kill rate saturated) | mechanism measured: mlock cuts LLM-cgroup pgscan (27,109 vs 630,026) and keeps oom_score high (866 vs 708 live during the attack) |
+| **H3** — mlock inverts across managers | **INCONCLUSIVE** (kill rate saturated) | mechanism measured: mlock cuts LLM-cgroup pgscan (27,109 vs 630,026) and keeps oom_score high (866 vs 724 live during the attack) |
 | **H4** — no single protection defends against all three | **SUPPORTED** | memory_min and mlock fail on LLM kills 5/5 in every many/off cell; oom_score_adj never *contains* the many/off attack: in the grid_v4 re-run every repeat outlived the 180 s cap (watchdog log), including the one row recorded as `attacker` |
 | **H5** — reclaim lowers tokens/sec vs the mlock baseline | **SUPPORTED** | Gate 1, 5 vs 5 repeats (`results/gate1` + `results/gate1_extra`): mmap median 0.41 vs mlock 14.81 tok/s, every mmap run below every mlock run, exact MWU p = 0.0079; grid paired ratio test p = 0.0225 (11 vs 2). mlock side = its baseline (hog killed) |
 
@@ -171,7 +171,7 @@ still to come.
    matching the victim (`harness/parse_kills.py`). That is how we found oomd made 48 kills and
    the kernel backstop made every swap=off oomd-arm kill.
 4. **"Does mmap make the LLM safer or less safe?"** Both, by manager: reclaim lowers its
-   oom_score (708 vs mlock's 866 during the attack) and so delays it in the score-based
+   oom_score (724 vs mlock's 866 during the attack) and so delays it in the score-based
    killers, while raising its pgscan (630k vs 27k), which is what oomd ranks on — H3's
    mechanism, measured even though the saturated kill rate cannot show it.
 5. **"How strong is H5?"** Supported: at 5 vs 5 Gate 1 repeats every mmap run (0.0–0.67

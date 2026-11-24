@@ -161,6 +161,8 @@ def draw(plt, d1, d2, d3, base, d4, d5):
     left = [0, 0, 0]
     for j, kname in enumerate(KILLERS):
         vals = [row[j + 1] for row in d4]
+        if not any(vals):   # e.g. no unknown killers left: keep it out of the legend (colour stays fixed)
+            continue
         ax.barh([row[0] for row in d4], vals, left=left, color=SERIES[j], label=kname,
                 edgecolor=SURFACE, linewidth=2)
         left = [l + v for l, v in zip(left, vals)]
