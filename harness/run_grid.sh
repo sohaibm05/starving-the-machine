@@ -6,8 +6,9 @@
 # once per cell. Decisive cells first (the kernel-killer and oomd core
 # contrasts), so partial data is already useful if a run is cut short.
 #
-# RESUMABLE: a cell already having >= REPEATS valid-or-invalid rows in the CSV is
-# skipped; a partially-done cell is topped up to REPEATS. Safe to re-run.
+# RESUMABLE: a cell already having >= REPEATS VALID (valid=1) rows in the CSV is
+# skipped; a partially-done cell is topped up to REPEATS valid rows (invalid rows do
+# not count, so they are re-run; harness/grid_lib.sh rows_done). Safe to re-run.
 #
 # TRIM ORDER (CLAUDE.md): if short on time, trim the oomd topology toggle to ONE
 # comparison (set TRIM_TOPOLOGY=1 -> oomd uses only 'both') BEFORE cutting

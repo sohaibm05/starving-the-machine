@@ -320,4 +320,5 @@ size elastic, and that elasticity is both its cover and its exposure.
 `README.md` "Reproduce from scratch": VM controls, `llm/setup.sh`, `harness/setup_attacker.sh`,
 one command for the grid (`harness/run_grid.sh`), `harness/rerun_cells.sh`,
 `harness/steer_sweep.sh`, `harness/modeb_cells.sh`, then
-`python llm/analyze_results.py results/grid_v3.csv --supersede results/grid_v4.csv`.
+`python3 llm/analyze_results.py results/grid_v3.csv --supersede results/grid_v4.csv --supersede results/grid_v5.csv --gate1-dir results/gate1 -o results/grid_v3-analysis.md`,
+then `python3 docs/make_figures.py` (it reads the same inputs from the analysis header).

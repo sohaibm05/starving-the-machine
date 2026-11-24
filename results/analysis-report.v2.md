@@ -1,3 +1,7 @@
+> **SUPERSEDED — grid_v2 (N = 3 per cell).** Kept for provenance only; do not cite. The current
+> analysis is [`grid_v3-analysis.md`](grid_v3-analysis.md) (grid_v3, with grid_v4 and grid_v5
+> superseding their re-run cells).
+
 # Experimental Grid Results & Hypothesis Verdicts
 
 ## 1. Per-Cell Medians & Kill Rates (`no_kill` counted in denominator)

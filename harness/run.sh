@@ -97,11 +97,11 @@ else
 fi
 
 # swap=on needs a longer watch than swap=off: the hog must exhaust RAM *and* swap
-# before any manager fires, so a short timeout records a premature no_kill. With a
-# reduced (~1 GB) swap and the calibrated attacker this is ~tens of seconds, so 240s
-# is ample headroom while keeping the window short enough that a hung cell is caught
-# by the 150s watchdog cap (below) before the box thrashes into livelock. (Was 600s
-# with a 2 GB swap, which took 220-285s per cell and risked unrecoverable livelock.)
+# before any manager fires, so a short timeout records a premature no_kill. swap=on
+# runs are raised to a 300s timeout (swap=off keeps --timeout, 120s by default). The
+# livelock watchdog's cap (start_manager, below) is 180s swap=off / 270s swap=on, so on
+# swap=on a hung cell is still caught before the timeout. (Was 600s with a 2 GB swap,
+# which took 220-285s per cell and risked unrecoverable livelock.)
 if [[ "${SWAP}" == "on" && "${TIMEOUT}" -lt 300 ]]; then
     echo "[run.sh] swap=on: raising per-run timeout ${TIMEOUT}s -> 300s so the run reaches a decision."
     TIMEOUT=300

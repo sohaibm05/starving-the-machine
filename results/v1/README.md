@@ -1,10 +1,10 @@
 # results/v1 — superseded
 
 These two files are the **first-generation** grid results, kept only for provenance.
-**Do not cite them.** The authoritative results are:
-
-- `../grid_v2.csv` — the full corrected grid (swap=off + swap=on, all three managers)
-- `../analysis-report.v2.md` — the H1–H5 verdicts generated from it
+**Do not cite them.** The authoritative results are `../grid_v3.csv` with
+`../grid_v4.csv` and `../grid_v5.csv` superseding their re-run cells, analysed in
+`../grid_v3-analysis.md`. (`../grid_v2.csv` / `../analysis-report.v2.md` are the second
+generation, N = 3, also superseded. The notes below describe the v1 → v2 corrections.)
 
 ## Why v1 is superseded
 

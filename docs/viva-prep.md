@@ -1,4 +1,4 @@
-# Viva prep — 20 questions
+# Viva prep — 21 questions
 
 Each answer is 3–5 sentences and cites the file or source to point at. "Source" means the
 upstream code: kernel `mm/oom_kill.c`, systemd v259 `src/oom/`, llama.cpp `src/llama-mmap.cpp`
@@ -152,3 +152,15 @@ More repeats (10, as proposed) and 2 more Gate 1 repeats, to give H5 a usable te
 that does not saturate kill rates (vary hog size or timing), so H3's kill-rate falsifier can
 be applied. `vm.oom_dump_tasks=0`, to attribute every kill. Mode B on all oomd cells. And a
 second kernel/systemd version, because oomd's behaviour is version-dependent.
+
+**21. H3's falsifier is "mlock moves the kill rate the same direction under all three managers".
+The delta is 0 under all three. Why isn't that falsified?**
+Because a delta of 0 here is not "the same direction", it is no measurement: in every cell the
+kill rate is pinned at 1.0 (many-hog, swap off: none 5/5 and mlock 5/5, all managers) or 0.0
+(every other measured cell), so mlock *could not* move it either way (`results/grid_v3-analysis.md`
+§1–2, H3 row). A falsifier needs a test that could have come out the other way; a ceiling/floor
+cannot. Our first analysis did call H3 FALSIFIED from those zeros, and we changed it to
+INCONCLUSIVE for that reason (`results/v1/README.md`, "Verdict logic"). The examiner's strict
+reading is defensible, so we do not claim H3 *supported*: we report the kill-rate test as
+uninformative and the two signals it rests on as measured (oom_score 867 vs 715 swap off,
+824 vs 722 on; pgscan 27k vs 630k; `docs/figures/fig5`). Q20 says what design would test it.
