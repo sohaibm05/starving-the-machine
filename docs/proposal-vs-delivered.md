@@ -51,7 +51,7 @@ as proposed · ◐ done differently or partly · ✗ not done. Every "differentl
 - **Killer attribution audit** (`results/control/killer-attribution.md`): swap=off oomd cells
   were really the kernel backstop; `killer=unknown` traced to printk ring-buffer overrun.
 - **Gate 1 premise run** (`docs/gate1-findings.md`): reclaim evicts ~73 % of weight pages;
-  mmap falls to 0.54 tok/s.
+  mmap falls to a median 0.41 tok/s over 5 repeats (H5 p = 0.0079).
 - **Host-DoS finding** (qualitative): with swap on, the respawning many-hog outruns any
   per-process killer; only oomd's whole-cgroup kill contains it.
 

@@ -275,7 +275,7 @@ have credited oomd with 73 kernel kills. With swap on, oomd's whole-cgroup kill 
 thing that contained the respawning many-hog attack.
 
 **Survival is not service.** Several "LLM survived" outcomes are an LLM producing 0 tok/s
-(sweep ≥ 1024 MB; Gate 1 mmap at 0.54). Kill rate alone understates the attack.
+(sweep ≥ 1024 MB; Gate 1 mmap at a median 0.41). Kill rate alone understates the attack.
 
 ## 7. Limitations
 

@@ -109,7 +109,7 @@ still to come.
    established: that the host was livelocked (the watchdog is a timer). oomd ignores
    `oom_score_adj` by design.
 4. **Gate 1 throughput collapse.** Under one 3000 MB hog the mmapped LLM fell from its own
-   12.16 tok/s baseline to 0.54 (~23×), with ~73 % of weight pages evicted and oom_score
+   12.16 tok/s baseline to a median 0.41 over 5 repeats (~30×), with ~73 % of weight pages evicted and oom_score
    −132; mlock stayed pinned and the hog was OOM-killed instead (`docs/gate1-findings.md`).
    [FIGURE: Gate 1 mmap vs mlock tok/s — `results/gate1/summary_*_r*.json`]
 5. **oomd can pick the mmap'd LLM, and in Mode B blinds the monitor** (`results/control/modeB-finding.md`).
