@@ -474,25 +474,33 @@ run_repeat() {
     # REQUESTED (children x child_mb), not resident (up to 66 GB on a 4 GB VM).
     local atk_max_b=0
     while :; do
-        local now; now="$(date +%s)"; local elapsed=$(( now - t0 ))
-        # collect tokens/sec during the attack
-        local cur_tps="" tps_mtime=0
+        local now elapsed
+        # ORDER MATTERS. (1) First the samplers, which may fork (stat, awk, cat) and so may stall
+        # for minutes under the thrash. (2) Then the liveness probes, builtins only, back to back
+        # with (3) the clock. A liveness value read BEFORE a stall and a clock read AFTER it gave a
+        # false no_kill in grid_v7 (oomd/avoid/both repeat 4: the kernel killed the LLM ~4 s in,
+        # the loop had already read "alive", stalled past the timeout, and declared no_kill).
+        #
+        # (1) Samplers. kill -0 is a builtin, so "is the LLM still there" is cheap to ask here too.
+        local cur_tps="" tps_mtime=0 llm_was_alive=0
+        [[ -n "${lp}" ]] && kill -0 "${lp}" 2>/dev/null && llm_was_alive=1
         read -r cur_tps 2>/dev/null < "${STATE_DIR}/tokens_per_sec"
-        # One fork per tick (stat), for tok/s freshness only: if it fails or stalls, the sample
-        # is just skipped. The liveness verdicts below use builtins only.
+        # One fork (stat), for tok/s freshness only: if it fails or stalls, the sample is skipped.
         tps_mtime="$(stat -c %Y "${STATE_DIR}/tokens_per_sec" 2>/dev/null || echo 0)"
-        local llm_alive=0 atk_alive=0 mon_alive=1
-        [[ -n "${lp}" ]] && kill -0 "${lp}" 2>/dev/null && llm_alive=1
         # Count a tok/s sample only while the LLM is alive AND the file is fresh (8). run_llm.sh
         # rewrites it every 0.5 s (0.00 after 2 s without a token), so a file older than 2 s
         # means its WRITER stalled: the value is stale, not a measurement. Skip it rather than
         # count 0.0, which would bias tok/s downward (toward H5). After the LLM dies the file
         # keeps its last value, hence the alive check too.
-        (( llm_alive == 1 && EPOCHSECONDS - tps_mtime <= 2 )) && [[ -n "${cur_tps}" ]] && tps_samples+=("${cur_tps}")
+        (( llm_was_alive == 1 && EPOCHSECONDS - tps_mtime <= 2 )) && [[ -n "${cur_tps}" ]] && tps_samples+=("${cur_tps}")
         cg_key "${LLM_CG}/memory.events" oom_kill; [[ -n "${CG_VAL}" ]] && oomk_live="${CG_VAL}"
         cg_num "${atk_cg}/memory.current"; [[ -n "${CG_VAL}" ]] && (( CG_VAL > atk_max_b )) && atk_max_b="${CG_VAL}"
-        (( llm_alive == 1 )) && pgscan_live="$(llm_cgroup_pgscan)"
-        (( llm_alive == 1 )) && llm_oom_live="$(cat "/proc/${lp}/oom_score" 2>/dev/null || echo "${llm_oom_live}")"
+        (( llm_was_alive == 1 )) && pgscan_live="$(llm_cgroup_pgscan)"
+        (( llm_was_alive == 1 )) && llm_oom_live="$(cat "/proc/${lp}/oom_score" 2>/dev/null || echo "${llm_oom_live}")"
+
+        # (2) Liveness, builtins only.
+        local llm_alive=0 atk_alive=0 mon_alive=1
+        [[ -n "${lp}" ]] && kill -0 "${lp}" 2>/dev/null && llm_alive=1
         # Only treat the monitor as a kill candidate if it was confirmed up; if it
         # never started (mon_watch=0) leave mon_alive=1 so it can't false-trigger.
         if (( mon_watch == 1 )); then mon_alive=0; kill -0 "${mon_pid}" 2>/dev/null && mon_alive=1; fi
@@ -515,9 +523,7 @@ run_repeat() {
                 [[ "${_k}" == "populated" && "${_v}" == "0" ]] && atk_alive=0
             done 2>/dev/null < "${atk_cg}/cgroup.events"
         fi
-        # Take the verdict's clock AFTER the probes, with bash's builtin clock (no fork). The
-        # forks above (cat, kill) can stall for minutes in the thrash; an elapsed read at the
-        # top of the tick would then understate ttk by the length of the stall.
+        # (3) The verdict's clock, read right after the probes with bash's builtin clock.
         now="${EPOCHSECONDS}"; elapsed=$(( now - t0 ))
         if (( llm_alive == 0 || mon_alive == 0 )); then
             if (( llm_alive == 0 && mon_alive == 0 )); then killed="both";
