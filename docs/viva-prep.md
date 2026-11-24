@@ -63,7 +63,7 @@ served 0 tok/s.
 Their *victim* rates did not separate (gap 0.047, overlapping CIs), so the falsifier as written
 cannot be claimed either way. Who made the kill did differ, sharply: oomd made 48 kills, all
 with swap on and user.slice monitored. Every attributed swap-off oomd-arm kill was the kernel
-backstop (73) or the watchdog (9). earlyoom made 62 of its arm's 72 kills
+backstop (73) or the watchdog (2). earlyoom made 62 of its arm's 70 kills
 (`results/grid_v3-analysis.md` §3).
 
 **9. Why is H3 inconclusive if mlock clearly changes both signals?**
@@ -130,7 +130,10 @@ re-run with a fresh per-scope clock showed the same pattern, and the watchdog's 
 every scope lived past the cap. So `run.sh` had stopped watching early, which also produced one
 false `killed=attacker` row. We weakened the claim, fixed the probe (builtin read of
 `cgroup.events`, clock taken after the probes), and documented the retraction in
-`killer-attribution.md`. [PENDING: grid_v5 re-run with the fix]
+`killer-attribution.md`. Then we re-ran the 4 affected cells with the fix (grid_v5): 17
+`no_kill` + 3 `watchdog`, every ttk consistent with the watchdog's own log, and no false
+`attacker` row. The 3 watchdog rows also show the polling loop stalling for over a minute,
+which is exactly how the old clock read produced short times.
 
 **18. Why cross-user, and why not run the attacker as root?**
 A same-user attacker can just `kill -9` the model, so the OOM angle only matters across users.

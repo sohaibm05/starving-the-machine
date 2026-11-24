@@ -28,7 +28,7 @@ as proposed · ◐ done differently or partly · ✗ not done. Every "differentl
 | ~50–70 cells × 10 repeats | ◐ | 62 measured cells × **5** repeats (one cell 4). 14 many-hog × swap=on cells of the per-process killers are **excluded** as unmeasurable host DoS and reported qualitatively (`results/control/host-dos-finding.md`) |
 | Medians, run count reported | ✅ | + Wilson 95 % CIs, exact tests |
 | Per-run timeout, "no kill" valid | ✅ | + a system.slice livelock watchdog (`harness/watchdog.sh`), recorded as `killed=watchdog` |
-| Dependent variables: who, kill rate, time-to-kill, attacker peak RSS, tok/s | ◐ | all recorded. **Caveats:** time-to-kill on watchdog rows is a lower bound (run.sh measurement artifact, `killer-attribution.md`); attacker peak RSS often falls back to "memory requested" after the scope is gone |
+| Dependent variables: who, kill rate, time-to-kill, attacker peak RSS, tok/s | ◐ | all recorded. **Caveats:** a run.sh measurement bug shortened time-to-kill in 4 cells; fixed and re-run (grid_v5, `killer-attribution.md`); attacker peak RSS often falls back to "memory requested" after the scope is gone |
 | Controls fixed + recorded | ✅ | on every CSV row (kernel, systemd, swap, overcommit, RAM) + `llm/models/controls.env` (model SHA256, llama.cpp commit) |
 | Baselines: none, mlock-only | ✅ | |
 | Monitor placement "deliberate, say which" | ✅ | Mode A (own unit) for the grid; Mode B (shared cgroup) on 2 oomd cells: `results/control/modeB-finding.md` |

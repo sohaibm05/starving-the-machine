@@ -174,14 +174,14 @@ separate them (`grid_v3-analysis.md` §3):
 
 | arm | kills attributed |
 | --- | --- |
-| kernel | kernel 52 · watchdog 4 · unknown 4 |
-| earlyoom | **earlyoom 62** · kernel 7 · watchdog 2 · unknown 1 |
-| oomd | kernel 99 · **oomd 48** · watchdog 10 · unknown 17 |
+| kernel | kernel 51 · watchdog 1 · unknown 4 |
+| earlyoom | **earlyoom 62** · kernel 7 · unknown 1 |
+| oomd | kernel 99 · **oomd 48** · watchdog 3 · unknown 17 |
 
 [FIGURE: fig4_killer_breakdown]
 
 All 48 oomd kills were with swap **on** and topology **both**. In the swap-off oomd cells
-every attributed kill was the kernel backstop (73) or the watchdog (9), never oomd: without
+every attributed kill was the kernel backstop (73) or the watchdog (2), never oomd: without
 swap oomd's pressure monitoring is degraded, and the kernel's hard OOM comes first. Topology
 flips the **killer** but not the victim: in the five swap-on single-hog pairs the kernel made
 all 25 kills under `victim_only`, while oomd made 23 of 25 under `both`. The attacker died
@@ -214,8 +214,9 @@ saturate the kill rate would be needed to show it changes who dies.
   The kills are made by the kernel backstop, which ignores both preferences (earlyoom/avoid:
   kernel 4, unknown 1; oomd/avoid swap-off: unknown 8, see Limitations).
 - **`oom_score_adj=-500`** keeps the LLM alive (0 deaths in the many/off cells), but then no
-  manager contains the attack. In the grid_v4 re-run every repeat's attacker scope was still
-  alive at the 180 s cap and was killed by the watchdog (ages 181–280 s, all 20 repeats).
+  manager contains the attack. Re-run with the corrected harness (grid_v5), all 20 repeats end
+  uncontained: 17 reach run.sh's 120 s timeout and 3 are halted by the watchdog. Every attacker
+  scope was still alive past the 180 s cap (watchdog kill ages 181–305 s).
   Under oomd/many/swap-on/both the LLM died 1/5 with `oom_score_adj` (0/5 without). oomd
   ignores `oom_score_adj` by design, so it is no guarantee there either.
 - The many-hog × swap-on cells of the per-process killers are a host DoS that no protection
@@ -274,12 +275,14 @@ thing that contained the respawning many-hog attack.
 
 - N = 5 per cell (3 in the sweep, 3 in Gate 1); CIs are wide. Kill rates are saturated, which
   makes H3's falsifier unusable.
-- **Time to kill on watchdog rows is a lower bound.** The watchdog's log shows run.sh ended its
-  watch while the attack still ran. One grid_v4 row recorded as `killed=attacker`
-  (kernel/oom_score_adj/many/off, 36 s) is false: its scope ran 184 s. The cause is inferred
-  (a forked probe misreading under pressure, or the loop stalling). It is fixed in `run.sh`
-  [PENDING: grid_v5 re-run of the oom_score_adj many/off cells with the fix]. An earlier
-  "stale watchdog clock" explanation was retracted (`results/control/killer-attribution.md`).
+- **A harness measurement bug, found and fixed.** In grid_v3/v4 `run.sh` sometimes ended its
+  watch while the attack still ran: short time-to-kill on watchdog rows, and one false
+  `killed=attacker` row (kernel/oom_score_adj/many/off, 36 s, whose scope ran 184 s). Its polling
+  loop stalls under this pressure, and it read the clock before the stall. Fixed, and the
+  affected cells were re-run (grid_v5): no early-ended watch remains, and the outcome is
+  unchanged (uncontained). An earlier "stale watchdog clock" explanation was retracted
+  (`results/control/killer-attribution.md`). Cells not re-run used the old harness; every one
+  of their `killed=attacker` rows has a matching kill record in the logs.
 - **`killer=unknown`** on 17 + 4 + 1 grid rows (and the 3 sweep deaths). Each OOM report is
   about 150 lines (`vm.oom_dump_tasks=1`), and the 256 KiB ring buffer holds about 12, so the
   LLM's line is overwritten. These rows still count as LLM deaths and change no verdict.

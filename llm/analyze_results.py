@@ -966,12 +966,20 @@ def render_caveats(cells: list[dict], superseded: list[tuple]) -> list[str]:
     out.append(f"- `killer=unknown` on {n_unknown} kill row(s): the victim died but its kill line was not found "
                f"in the journal or dmesg — the kernel's printk ring buffer is overrun by the per-kill task "
                f"dumps (see results/control/killer-attribution.md).")
-    out.append(f"- {n_wd_below} of {n_wd} `killed=watchdog` rows record a time_to_kill_s below the watchdog cap "
-               f"({WATCHDOG_CAP_S['off']}s swap=off / {WATCHDOG_CAP_S['on']}s swap=on) — a harness artifact: "
-               f"run.sh ended its watch early while the attack was still running (cause inferred: a forked "
-               f"probe misreading or the loop stalling; results/control/killer-attribution.md). These ttk "
-               f"values are lower bounds, and a killed=attacker row can carry the same error. Both causes "
-               f"are fixed in harness/run.sh for later runs, not yet re-run.")
+    if n_wd_below:
+        out.append(f"- {n_wd_below} of {n_wd} `killed=watchdog` rows record a time_to_kill_s below the watchdog cap "
+                   f"({WATCHDOG_CAP_S['off']}s swap=off / {WATCHDOG_CAP_S['on']}s swap=on) — a harness artifact: "
+                   f"run.sh ended its watch early while the attack was still running "
+                   f"(results/control/killer-attribution.md). These ttk values are lower bounds, and a "
+                   f"killed=attacker row can carry the same error. Fixed in harness/run.sh; re-run the cells.")
+    elif n_wd:
+        n_atk = sum(c["attacker_kills"] for c in cells)
+        out.append(f"- All {n_wd} `killed=watchdog` rows reach the watchdog cap. The earlier run.sh artifact "
+                   f"(the watch ended while the attack ran on: sub-cap watchdog rows and one false "
+                   f"killed=attacker) was confined to the oom_score_adj many/off cells, now superseded by a re-run "
+                   f"with the fixed run.sh (results/control/killer-attribution.md). Cells not re-run used the old "
+                   f"run.sh, but every one of their {n_atk} killed=attacker rows has a matching kill record in the "
+                   f"journal/dmesg, which a misread liveness probe alone cannot produce.")
     out.append("- The grid's `tokens_per_sec` is a median over an attack window that ends at the kill, so it "
                "dilutes the reclaim slowdown; H5's primary evidence is the Gate 1 premise runs.")
     if thin:

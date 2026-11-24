@@ -70,9 +70,9 @@ still to come.
 | **H4** — no single protection defends against all three | **SUPPORTED** | memory_min and mlock fail on LLM kills 5/5 in every many/off cell; oom_score_adj never *contains* the many/off attack: in the grid_v4 re-run every repeat outlived the 180 s cap (watchdog log), including the one row recorded as `attacker` |
 | **H5** — reclaim lowers tokens/sec vs the mlock baseline | **INCONCLUSIVE** | Gate 1: mmap 0.54 vs mlock 15.16 tok/s, every mmap run below every mlock run, exact MWU p = 0.1 = the minimum attainable at 3 vs 3; grid paired ratio test p = 0.0225 (11 vs 2); [PENDING: 2 more Gate 1 repeats → p = 0.0079 if separation holds] |
 
-- **H2 in killer terms** (`grid_v3-analysis.md` §3): kernel arm — kernel 52 / watchdog 4 /
-  unknown 4; earlyoom arm — earlyoom 62 / kernel 7 / watchdog 2 / unknown 1; oomd arm —
-  kernel 99 / **oomd 48** / watchdog 10 / unknown 17. oomd itself killed only with swap=on
+- **H2 in killer terms** (`grid_v3-analysis.md` §3): kernel arm — kernel 51 / watchdog 1 /
+  unknown 4; earlyoom arm — earlyoom 62 / kernel 7 / unknown 1; oomd arm —
+  kernel 99 / **oomd 48** / watchdog 3 / unknown 17. oomd itself killed only with swap=on
   *and* topology=both; every attributed swap=off oomd-arm kill was the kernel backstop or the
   watchdog. Topology flips the killer (kernel 25 → oomd 23 in the five swap=on pairs) while the
   victim stays the attacker, and changed the LLM-kill rate in 0 of 15 measured pairs.
@@ -101,11 +101,11 @@ still to come.
    (systemd v259 `oomd-util.c`, `oomd-manager.c`). `results/control/killer-attribution.md`,
    `results/control/evidence-grid_v3/`. [FIGURE: killer breakdown per manager arm]
 3. **oom_score_adj under the many-hog attack.** The LLM survives (0/20 LLM deaths) but no
-   manager contains the attack: in the grid_v4 re-run every repeat's attacker scope was still
-   alive at the 180 s cap and was killed by the watchdog (ages 181–280 s, all 20 repeats). The recorded
-   time-to-kill is often far shorter (36–179 s). That is a run.sh measurement artifact, and it
-   also produced one false `killed=attacker` row (`results/control/killer-attribution.md`,
-   `evidence-grid_v4/`). An earlier "stale watchdog clock" explanation is **retracted**. Not
+   manager contains the attack. grid_v5 (the 4 cells re-run with the fixed run.sh): 17 `no_kill` at the 120 s timeout + 3 `watchdog` (ttk 192–313 s), 0 LLM deaths, 0 sub-cap rows, 0 `killed=attacker`; every attacker scope outlived the 180 s cap
+   (watchdog ages 181–305 s). grid_v4 had recorded far shorter times and one false
+   `killed=attacker`: a run.sh measurement bug, fixed and confirmed by this re-run
+   (`results/control/killer-attribution.md`). An earlier "stale watchdog clock" explanation is
+   **retracted**. Not
    established: that the host was livelocked (the watchdog is a timer). oomd ignores
    `oom_score_adj` by design.
 4. **Gate 1 throughput collapse.** Under one 3000 MB hog the mmapped LLM fell from its own
@@ -131,8 +131,8 @@ still to come.
   (`results/control/evidence-grid_v4/ring-buffer.txt`). `vm.oom_dump_tasks=0` would fix it
   (not applied: system setting).
 - The many-hog × swap=on cells of the per-process killers are excluded (host DoS), qualitative.
-- Recorded time-to-kill on watchdog rows is a lower bound (run.sh ended its watch early;
-  cause inferred, fixed in `harness/run.sh` but not re-run); one grid_v4 `attacker` row is false.
+- A run.sh measurement bug (watch ended while the attack ran) affected the grid_v3/v4
+  oom_score_adj many/off cells; fixed, re-run as grid_v5, and no longer present.
 - One 6,382 s wedge (`oomd/memory_min/single/on/both` repeat 5) the watchdog did not break.
 - Gate 1's mlock figure is post-hog-kill (≈ the mlock baseline), and its hog ran as root.
 - oomd monitors the whole system.slice (OS services included under victim_only).

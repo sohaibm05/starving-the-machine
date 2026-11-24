@@ -100,15 +100,35 @@ attacker's cgroup. `killer=oomd` is correct here.
    outcome is **"the attack outlived the cap uncontained in every repeat"**, with ttk a lower
    bound. (2) The one v4 `killed=attacker` row (kernel/oom_score_adj repeat 2) is **false** and
    must not be read as the kernel containing the attack. It is left in `grid_v4.csv` unchanged
-   (new data never edited) and is called out in `../grid_v3-analysis.md`. (3) Every `watchdog`
+   (new data never edited); grid_v5 now supersedes it in the analysis. (3) Every `watchdog`
    ttk in v3/v4 is a lower bound. (4) Other `killed=attacker` rows could carry case (a) too; the
    xref can only check rows whose repeat ended in a watchdog kill.
 
    **Fixed for future runs (`harness/run.sh`):** liveness is read from the kernel's
    `cgroup.events` `populated` flag with bash builtins (no fork; an unreadable file counts as
-   alive), and `elapsed` is taken **after** the probes from `$EPOCHSECONDS` (no fork). Not yet
-   re-run on the VM. `watchdog.sh`'s inode reset stays (harmless, and right in principle). No
-   committed row is changed. **(H4 is SUPPORTED regardless — `memory_min` and `mlock` each fail
+   alive), and `elapsed` is taken **after** the probes from `$EPOCHSECONDS` (no fork).
+   `watchdog.sh`'s inode reset stays (harmless, and right in principle). No committed row is
+   changed.
+
+   **Confirmed by re-run (grid_v5, 2026-11-24).** The 4 `oom_score_adj,many,off` cells were re-run
+   with the fixed run.sh (`results/grid_v5.csv`, evidence `evidence-grid_v5/`), and they supersede
+   grid_v4's rows in the analysis. Result: **17 `no_kill`** (run.sh's 120 s timeout reached with the
+   attack still running) and **3 `watchdog`**, 0 LLM deaths. Each of the 20 attacker scopes was
+   killed by the watchdog at age 181–305 s, exactly one per repeat. The same xref test as above
+   (`evidence-grid_v5/xref-output.md`) finds **no** row whose watch ended early: the 3 watchdog rows
+   record ttk 192, 202 and 313 s, within 6–8 s of the watchdog's own age (run.sh sees the empty
+   scope a poll later), and there is no `killed=attacker` row. So the diagnosis holds: the
+   early-ended watches were run.sh's, and the fix removes them.
+
+   *Which of the two causes?* Those 3 watchdog rows passed run.sh's 120 s timeout before it
+   recorded them (192–313 s), so its polling loop was stalled for over a minute at those moments.
+   That is direct evidence that the loop stalls under this pressure (candidate b): with `elapsed`
+   read at the top of the tick, as before the fix, the same stall would have produced a short ttk.
+   Candidate (a), a forked probe misreading, is not excluded; both are fixed.
+
+   **Updated claim for the `oom_score_adj` many/off cells:** the LLM survives, and **no manager
+   contains the attack in any of the 20 repeats**: every scope outlived the 180 s cap. The earlier
+   false `killed=attacker` row (grid_v4) is superseded. **(H4 is SUPPORTED regardless — `memory_min` and `mlock` each fail
    on clean LLM kills 5/5 — and does not depend on this question; see `../grid_v3-analysis.md`.)**
 
    **Limitation (opposite anomaly):** `oomd/memory_min/single/on/both` repeat 5 is
