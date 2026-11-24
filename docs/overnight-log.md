@@ -266,3 +266,17 @@ script (`xref.py` → `xref-output.md`). Written up in `results/control/killer-a
 - Launch mistake, fixed: the first attempt ran as a systemd unit; the kernel OOM-killed the hog
   inside it and the unit's default `OOMPolicy=stop` ended the run (and its `swapon -a`), leaving
   swap OFF until I restored it. The mlock half was re-run with `-p OOMPolicy=continue`.
+
+### grid_v6 (item 13, 2026-11-24 06:34–08:52) and the follow-up fix
+- `*,none,many,off,*` × 5 with the round-2 harness (live dmesg capture, oom_kill counter,
+  unit Result, sampled peak) → `results/grid_v6.csv` (26-column schema). **15/15 LLM deaths,
+  all `kernel`, 0 unknown** (was 13–14/15 unknown). systemd's per-unit message agreed 15/15.
+  Grid-wide unknowns 22 → 9 (all in `avoid` swap-off cells, not re-run). Verdicts unchanged.
+- The oom_kill counter (6a) caught only 4/15 (polling race), so `17f02ec` adds systemd's
+  race-free per-unit verdict to parse_kills, and takes ttk from the kill record's timestamp.
+  Written after grid_v6 started, not deployed during it; **not yet exercised in a full run**.
+- **Claim weakened:** LLM-death ttk is when the stalled loop noticed (recorded 15–219 s vs
+  logged 2–19 s). The "mmap LLM dies late (13–129 s), deep in the flood" argument in
+  killer-attribution is withdrawn; analysis caveat added; report Limitations updated.
+- Side finding: a second watchdog-proof wedge (kernel/none/many/off repeat 4, scope lived
+  5,039 s after the LLM died).

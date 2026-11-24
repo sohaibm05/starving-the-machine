@@ -256,6 +256,14 @@ logging. **Still inferred:** we never observed *the LLM's own line* being the on
 journals were not kept). The Phase 2 re-run of these cells, with the dmesg fallback, tested it — see
 **Phase 2 result** at the end of this note.
 
+**Weakened (grid_v6, 2026-11-24): the "dies late" timing does not hold.** The 13–129 s above is
+run.sh's *recorded* time-to-kill, which is when its stalled watch loop noticed the death. In
+grid_v6 the kernel logged the mmap LLM's kill **2–19 s** after the attack started
+(`evidence-grid_v6/xref-output.md`), as early as the mlock LLMs. So the timing argument for why
+only mmap cells lost their lines is withdrawn. Whether the kernel kills more hog children
+before the mmap LLM than before the mlock one (a lower score means a later pick) is untested.
+The ring-buffer overrun remains the measured cause of the lost lines.
+
 An earlier draft of this note said the LLM "died from the reclaim storm" because its clean
 pages "cannot be re-faulted". That mechanism is **withdrawn as unsupported**: a clean
 file-backed page fault blocks or retries — it does not kill the process — and a fault that does
@@ -289,3 +297,20 @@ per-row loss of the LLM's own line is still not directly observed. The 2 resolve
 a few lines and should let both journald and dmesg keep the LLM's line. It changes a VM setting,
 so it was not applied; if used, record it as a control and re-run the three cells.
 
+
+**grid_v6 result (2026-11-24): every LLM death attributed.** The same three cells
+(`kernel,none,many,off`; `oomd,none,many,off` under both topologies) re-run with run.sh's live
+kernel-log capture (`stdbuf -oL dmesg --follow` from the manager's start to the end of the
+watch): **15 LLM deaths, 15 attributed `kernel`, 0 `unknown`** (grid_v3/v4: 13–14 unknown of
+15). journald still dropped messages (41 Missed/Suppressed lines), so the live capture is what
+made the difference. Independent check: systemd logged "The kernel OOM killer killed some
+processes in this unit" for `starving-llm.service` once per repeat (15/15), never "systemd-oomd
+killed" (`evidence-grid_v6/llm-unit-messages.txt`). With grid_v6 superseding, the grid has
+**9** `unknown` rows left (from 22), all in the swap-off `avoid` cells, which were not re-run.
+
+Two side findings. (1) The `memory.events oom_kill` counter that run.sh polls (6a) caught only
+4 of the 15 kills: the loop stalls and the LLM's cgroup is gone before the next read. systemd's
+per-unit message above has no such race, so run.sh now also reads the LLM unit's journal, and
+parse_kills turns that message into a kill record (commit `17f02ec`, after grid_v6). (2) The
+recorded time-to-kill of these LLM deaths (15–219 s) is when the stalled loop noticed; the
+logged kills came 2–19 s after the attack started. run.sh now takes ttk from the kill record.

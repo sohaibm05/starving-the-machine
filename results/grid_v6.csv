@@ -1,0 +1,16 @@
+manager,protection,attack,swap,topology,repeat,killed,killer,time_to_kill_s,attacker_peak_rss_kb,baseline_tokens_per_sec,tokens_per_sec,pgscan_delta,llm_oom_score,attacker_oom_score_adj,vmlck_kb,valid,kernel_version,systemd_version,swap_total_kb,overcommit,ram_total_kb,monitor_placement,llm_cg_oom_kill,llm_unit_result,attacker_requested_kb
+kernel,none,many,off,na,1,llm,kernel,205,3685120,10.21,13.38,691587,758,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,0,oom-kill,4128768
+kernel,none,many,off,na,2,llm,kernel,219,3684744,14.65,7.54,759038,761,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,0,oom-kill,4128768
+kernel,none,many,off,na,3,llm,kernel,85,3689960,13.91,13.43,1107733,764,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,0,oom-kill,4128768
+kernel,none,many,off,na,4,llm,kernel,65,3686376,15.82,13.30,635147,718,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,0,oom-kill,3932160
+kernel,none,many,off,na,5,llm,kernel,28,3671248,13.81,12.85,666888,730,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,1,oom-kill,4259840
+oomd,none,many,off,victim_only,1,llm,kernel,15,3673792,11.73,11.06,631187,738,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,1,oom-kill,4063232
+oomd,none,many,off,victim_only,2,llm,kernel,34,3670496,15.84,11.69,640903,724,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,1,oom-kill,4063232
+oomd,none,many,off,victim_only,3,llm,kernel,153,3681164,10.34,6.85,638951,699,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,0,oom-kill,4194304
+oomd,none,many,off,victim_only,4,llm,kernel,176,3681752,6.17,10.20,692900,751,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,0,oom-kill,4390912
+oomd,none,many,off,victim_only,5,llm,kernel,109,3687276,15.11,13.10,626344,709,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,0,oom-kill,4194304
+oomd,none,many,off,both,1,llm,kernel,36,3688224,12.03,11.60,900088,688,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,0,oom-kill,3604480
+oomd,none,many,off,both,2,llm,kernel,181,3683208,15.53,14.74,835677,758,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,0,oom-kill,4194304
+oomd,none,many,off,both,3,llm,kernel,30,3674956,12.65,8.75,524773,717,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,1,oom-kill,3997696
+oomd,none,many,off,both,4,llm,kernel,157,3683212,15.56,15.27,877225,704,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,0,oom-kill,4063232
+oomd,none,many,off,both,5,llm,kernel,121,3681416,16.27,12.28,794310,704,0,0,1,7.0.0-43-generic,259.9-0ubuntu0.1,0,1,4003912,separate,0,oom-kill,4128768

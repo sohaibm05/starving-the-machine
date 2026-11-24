@@ -117,7 +117,9 @@ sudo systemd-run --unit=starving-grid --slice=system.slice --collect \
 ```
 Then the re-runs, the same way: `./harness/rerun_cells.sh --out results/grid_v4.csv`
 (cells collected before the watchdog/attribution fixes), `./harness/rerun_cells.sh --only '*,oom_score_adj,many,off,*' --out results/grid_v5.csv`
-(those 4 cells again after the run.sh liveness fix), `./harness/steer_sweep.sh`
+(those 4 cells again after the run.sh liveness fix),
+`./harness/rerun_cells.sh --only '*,none,many,off,*' --out results/grid_v6.csv` (the 3 cells
+that had `killer=unknown`, with the live kernel-log capture), `./harness/steer_sweep.sh`
 (fragmentation dose-response → `results/control/steer_sweep.csv`) and
 `./harness/modeb_cells.sh` (monitor in the LLM's cgroup → `results/control/modeB.csv`).
 Every driver supports `--dry-run`.
@@ -125,7 +127,7 @@ Every driver supports `--dry-run`.
 **6. Analyse and test** (Python 3 standard library only):
 ```
 python3 llm/analyze_results.py results/grid_v3.csv --supersede results/grid_v4.csv \
-  --supersede results/grid_v5.csv --gate1-dir results/gate1 --gate1-dir results/gate1_extra \
-  -o results/grid_v3-analysis.md
+  --supersede results/grid_v5.csv --supersede results/grid_v6.csv \
+  --gate1-dir results/gate1 --gate1-dir results/gate1_extra -o results/grid_v3-analysis.md
 python3 -m unittest harness/test_parse_kills.py llm/test_owner_b.py
 ```

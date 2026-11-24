@@ -63,7 +63,7 @@ served 0 tok/s.
 Their *victim* rates did not separate (gap 0.047, overlapping CIs), so the falsifier as written
 cannot be claimed either way. Who made the kill did differ, sharply: oomd made 48 kills, all
 with swap on and user.slice monitored. Every attributed swap-off oomd-arm kill was the kernel
-backstop (73) or the watchdog (2). earlyoom made 62 of its arm's 70 kills
+backstop (82) or the watchdog (2). earlyoom made 62 of its arm's 70 kills
 (`results/grid_v3-analysis.md` §3).
 
 **9. Why is H3 inconclusive if mlock clearly changes both signals?**
@@ -114,11 +114,14 @@ daemon's journal and dmesg, and takes the **earliest** kill record that matches 
 mislabel of kernel kills, and fixed it (`results/control/killer-attribution.md`).
 
 **15. What are the `killer=unknown` rows?**
-LLM deaths whose kill line we could not find: 22 grid rows, all mmap many-hog × swap-off. The
+LLM deaths whose kill line we could not find: originally 22 grid rows, all mmap many-hog × swap-off. The
 VM has `vm.oom_dump_tasks=1`, so every OOM report is about 150 lines. The 256 KiB ring buffer
 holds about 12, and the respawning hog triggers one per child, so the LLM's line is overwritten
 within seconds; journald also logged "Missed N kernel messages" 149 times. The dmesg fallback
-recovered only 2 of 15 (`evidence-grid_v4/ring-buffer.txt`). They still count as LLM deaths.
+recovered only 2 of 15 (`evidence-grid_v4/ring-buffer.txt`). The fix was to capture the kernel
+log *live* during the run: in the re-run (grid_v6) all 15 LLM deaths were attributed, and
+systemd's own per-unit messages agreed every time. 9 unknown rows remain, all in `avoid` cells
+we did not re-run. They still count as LLM deaths.
 
 **16. What is the watchdog, and doesn't it bias results?**
 `harness/watchdog.sh` runs in system.slice and kills any attacker scope older than the cap

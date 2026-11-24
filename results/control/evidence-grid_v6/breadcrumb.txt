@@ -1,0 +1,6 @@
+1795484047 START kernel,none,many,off,na
+1795490028 DONE  kernel,none,many,off,na
+1795490028 START oomd,none,many,off,victim_only
+1795491198 DONE  oomd,none,many,off,victim_only
+1795491198 START oomd,none,many,off,both
+1795492347 DONE  oomd,none,many,off,both
