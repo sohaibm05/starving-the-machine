@@ -108,6 +108,12 @@ if [[ "${SWAP}" == "on" && "${TIMEOUT}" -lt 300 ]]; then
     TIMEOUT=300
 fi
 
+# run.sh does not start the livelock watchdog itself; the grid drivers do (grid_lib.sh
+# arm_watchdog). Run alone without it, a many-hog swap-off cell can thrash the VM for an hour or
+# more (a 2026-11-24 demo dry run did). Warn; the behaviour is unchanged.
+systemctl is-active --quiet starving-watchdog.service 2>/dev/null \
+    || echo "[run.sh] WARNING: the livelock watchdog is not running — a thrashing cell may hang the VM. Arm it first (README 'Reproduce from scratch', or grid_lib.sh arm_watchdog)."
+
 id -u "${ATTACKER_USER}" >/dev/null 2>&1 || die "attacker user '${ATTACKER_USER}' missing — run harness/setup_attacker.sh first."
 AUID="$(id -u "${ATTACKER_USER}")"; AGID="$(id -g "${ATTACKER_USER}")"
 ATTACKER_SLICE="user-${AUID}.slice"

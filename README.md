@@ -40,6 +40,15 @@ it could just `kill -9` the model and the OOM angle would be moot.
 One grid cell:
 `harness/run.sh --manager <kernel|earlyoom|oomd> --protection <none|oom_score_adj|avoid|memory_min|mlock> --attack <single|many> --swap <on|off> [--topology <victim_only|both>] --repeats N --out results/grid_v3.csv`
 
+`run.sh` does **not** start the livelock watchdog; the grid drivers below do. Before running a
+single cell by hand (a demo, say), arm it the same way, or a many-hog swap-off cell can thrash
+the VM for an hour or more:
+```
+echo 180 | sudo tee /run/starving-watchdog.cap
+sudo systemd-run --unit=starving-watchdog --slice=system.slice --collect -p MemoryMin=32M \
+  -p CPUWeight=1000 -p OOMScoreAdjust=-900 -p ManagedOOMPreference=avoid /bin/bash "$PWD/harness/watchdog.sh"
+```
+
 The whole grid in one command (resumable; arms the livelock watchdog, skips the
 unmeasurable many-hog × swap=on cells):
 `sudo harness/run_grid.sh --repeats 5 --out results/grid_v3.csv`
