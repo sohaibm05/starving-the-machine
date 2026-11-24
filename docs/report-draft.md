@@ -292,8 +292,14 @@ thing that contained the respawning many-hog attack.
 - One `oomd/memory_min/single/on/both` repeat wedged for 6,382 s; the watchdog did not break it.
 - oomd `victim_only` monitors the whole of system.slice, OS services included. Mode B shows
   oomd will then kill journald and snapd.
-- `attacker_peak_rss_kb` often records memory *requested* after the scope is gone (up to
-  66 GB in the sweep), not peak resident memory.
+- `attacker_peak_rss_kb` has **old semantics in every committed file** (grid_v2–v5,
+  `steer_sweep.csv`, `modeB.csv`). It was the scope's `memory.peak`, read once after the run.
+  When the scope was already gone, it fell back to the hog's progress file, which is memory
+  *requested* (children × child size, up to 66 GB in the sweep), not resident memory.
+  The "~3.5 GB median attacker peak" figure (§5.2) is therefore a rough one. `harness/run.sh`
+  now samples the scope's `memory.current` every tick and keeps the maximum, with no
+  fallback. Memory requested goes to a separate `attacker_requested_kb` column. Both apply
+  only to files written with the 26-column header (none committed yet).
 - One VM, one model, one kernel and systemd version; results may not transfer.
 
 ## 8. Related work

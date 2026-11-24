@@ -103,6 +103,17 @@ class TestOwnerB(unittest.TestCase):
         self.assertEqual(s_stall["median_tokens_per_sec"], 0.0)
         self.assertEqual(s_stall["min_tokens_per_sec"], 0.0)
 
+        # A tokens_per_sec file its writer stopped updating (mtime > 2 s old) is STALE: the
+        # sample is marked tps_fresh=0 and left out of the summary, not counted as a value.
+        self.assertEqual(r2["tps_fresh"], 1)
+        tps_file = self.state_dir / "tokens_per_sec"
+        old = time.time() - 30
+        os.utime(tps_file, (old, old))
+        r_stale = measure_tokens.sample(pid, self.state_dir, t0)
+        self.assertEqual(r_stale["tps_fresh"], 0)
+        s_mix = measure_tokens.summarize([r2, {**r_stale, "tokens_per_sec": 99.0}])
+        self.assertEqual(s_mix["median_tokens_per_sec"], 7.25)   # the stale 99.0 is not counted
+
         # CLI invocation with --summary-out and mid-run process death (survived=False)
         csv_out = self.tmp / "ts.csv"
         sum_out = self.tmp / "sum.json"

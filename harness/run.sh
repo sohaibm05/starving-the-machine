@@ -49,6 +49,7 @@ SYSTEMD_DEB_VERSION="${SYSTEMD_DEB_VERSION:-$(systemctl --version | awk 'NR==1{p
 MANAGER="" PROTECTION="none" ATTACK="single" SWAP="off"
 TOPOLOGY="" REPEATS=3 TIMEOUT=120 OUT="${REPO_ROOT}/results/grid.csv"
 CHILD_MB=64   # hog_many child size; the grid always uses 64 (steer_sweep.sh varies it)
+CHILD_MB_SET=0   # was --child-mb given at all? (an explicit 64 with --attack single is an error too)
 MONITOR_PLACEMENT="separate"   # Mode A (own unit, the grid) | shared = Mode B (inside the LLM's cgroup)
 AVOID_REGEX='(^|/)(llama-server|llama-cli|starving-sup|starving-mon)$'
 
@@ -64,7 +65,7 @@ while [[ $# -gt 0 ]]; do
         --repeats)    REPEATS="$2"; shift 2 ;;
         --timeout)    TIMEOUT="$2"; shift 2 ;;
         --out)        OUT="$2"; shift 2 ;;
-        --child-mb)   CHILD_MB="$2"; shift 2 ;;
+        --child-mb)   CHILD_MB="$2"; CHILD_MB_SET=1; shift 2 ;;
         --monitor-placement) MONITOR_PLACEMENT="$2"; shift 2 ;;
         -h|--help)    sed -n '2,40p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) die "unknown option: $1" ;;
@@ -86,7 +87,7 @@ if [[ -n "${TOPOLOGY}" && "${MANAGER}" != "oomd" ]]; then
 fi
 [[ "${CHILD_MB}" =~ ^[1-9][0-9]*$ ]] || die "--child-mb must be a positive integer (got ${CHILD_MB})."
 case "${MONITOR_PLACEMENT}" in separate|shared) ;; *) die "--monitor-placement must be separate|shared" ;; esac
-if [[ "${CHILD_MB}" != "64" && "${ATTACK}" != "many" ]]; then
+if (( CHILD_MB_SET )) && [[ "${ATTACK}" != "many" ]]; then
     die "--child-mb applies only to --attack many (hog_many's per-child size)."
 fi
 if [[ "${MANAGER}" == "oomd" ]]; then
@@ -134,17 +135,23 @@ mkdir -p "$(dirname "${OUT}")"
 # The 22-column schema of grid_v3/grid_v4 ("legacy"); new files also record where the monitor
 # ran (monitor_placement, Phase 4 Mode B).
 LEGACY_HEADER="manager,protection,attack,swap,topology,repeat,killed,killer,time_to_kill_s,attacker_peak_rss_kb,baseline_tokens_per_sec,tokens_per_sec,pgscan_delta,llm_oom_score,attacker_oom_score_adj,vmlck_kb,valid,kernel_version,systemd_version,swap_total_kb,overcommit,ram_total_kb"
-CSV_HEADER="${LEGACY_HEADER},monitor_placement"
-ROW_EXTRA=",${MONITOR_PLACEMENT}"
+MP_HEADER="${LEGACY_HEADER},monitor_placement"            # grid_v5, modeB.csv (23 columns)
+# New files (26 columns) also record, per row: the kernel OOM-kill count in the LLM's cgroup
+# during the run (memory.events oom_kill — survives a lost kernel log line), the LLM unit's
+# systemd Result, and the attacker's progress-file total (memory REQUESTED, not resident).
+CSV_HEADER="${MP_HEADER},llm_cg_oom_kill,llm_unit_result,attacker_requested_kb"
+SCHEMA=new   # which columns this file takes: legacy | mp | new (row_extra below)
 # Never append rows of a different schema onto a file (the column count would differ and
-# silently corrupt the CSV). A legacy 22-column file only ever holds Mode A (separate) rows,
-# so separate runs may keep appending in its schema; anything else needs a fresh --out.
+# silently corrupt the CSV). An older file keeps its own columns; the new ones are dropped.
+# A legacy 22-column file only ever holds Mode A (separate) rows.
 if [[ -s "${OUT}" ]]; then
     existing_hdr="$(head -1 "${OUT}")"
     if [[ "${existing_hdr}" == "${CSV_HEADER}" ]]; then
         :
+    elif [[ "${existing_hdr}" == "${MP_HEADER}" ]]; then
+        SCHEMA=mp
     elif [[ "${existing_hdr}" == "${LEGACY_HEADER}" && "${MONITOR_PLACEMENT}" == "separate" ]]; then
-        ROW_EXTRA=""
+        SCHEMA=legacy
     else
         die "header mismatch in ${OUT} (other schema, or --monitor-placement shared into a legacy file). Use a fresh --out file."
     fi
@@ -221,6 +228,18 @@ MODEB
 
 read_cg() { cat "${LLM_CG}/$1" 2>/dev/null; }
 
+# Fork-free cgroup readers for the watch loop (forks can stall for minutes under the thrash).
+# cg_key FILE KEY -> sets CG_VAL to KEY's value in a "key value" file (memory.events), or "".
+cg_key() {
+    local k v; CG_VAL=""
+    while read -r k v; do [[ "${k}" == "$2" ]] && { CG_VAL="${v}"; return; }; done 2>/dev/null < "$1"
+}
+# cg_num FILE -> sets CG_VAL to the single number in FILE (memory.current), or "".
+cg_num() { CG_VAL=""; read -r CG_VAL 2>/dev/null < "$1"; }
+
+KMSG_PID=""
+stop_kmsg() { [[ -n "${KMSG_PID}" ]] && { kill "${KMSG_PID}" 2>/dev/null; wait "${KMSG_PID}" 2>/dev/null; }; KMSG_PID=""; }
+
 llm_cgroup_pgscan() {  # bare 'pgscan' total from the LLM cgroup memory.stat
     awk '/^pgscan /{print $2; exit}' "${LLM_CG}/memory.stat" 2>/dev/null || echo 0
 }
@@ -230,6 +249,15 @@ start_manager() {  # starts exactly one manager; sets MANAGER_INVALID=1 on failu
     # Monotonic seconds-since-boot at run start, to bound the dmesg ring-buffer read in
     # the attribution step (dmesg timestamps are "[seconds.us]" since boot, same clock).
     SINCE_MONO="$(awk '{print int($1); exit}' /proc/uptime 2>/dev/null || echo 0)"
+    # Capture the kernel log LIVE for the whole run (6b). Each OOM report is ~150 lines and the
+    # 256 KiB ring buffer holds ~12, so reading dmesg after the run finds the LLM's kill line
+    # already overwritten (results/control/evidence-grid_v4/ring-buffer.txt). `dmesg --follow`
+    # rather than `cat /dev/kmsg`: a /dev/kmsg reader that falls behind gets EPIPE, which ends
+    # cat; util-linux dmesg retries the read and carries on. Written to /var/tmp (disk), not
+    # /tmp (tmpfs on the VM), so the capture does not add memory pressure to the experiment.
+    KMSG_FILE="/var/tmp/starving-kmsg.$$.txt"
+    dmesg --follow > "${KMSG_FILE}" 2>/dev/null &
+    KMSG_PID=$!
     MANAGER_INVALID=0
     case "${MANAGER}" in
         kernel) : ;;  # kernel killer is always on; no userspace daemon
@@ -301,6 +329,10 @@ run_repeat() {
            && (( mem_cur >= 1000000000 )); then break; fi
         sleep 1
     done
+    # The loop also ends after 90 s WITHOUT the LLM ever serving: a run whose baseline and
+    # attack tok/s would then be meaningless. Mark it invalid rather than measure it.
+    awk '{exit !($1>0)}' "${STATE_DIR}/tokens_per_sec" 2>/dev/null \
+        || { echo "[run.sh] WARNING: LLM never served tokens (tokens_per_sec not > 0) — marking invalid."; valid=0; }
     # Monitor is a victim we watch for death. Wait for a real MainPID before the
     # watch loop: reading it once right after start can return 0/empty (start
     # failure is swallowed, MainPID not yet published), and the loop would then
@@ -360,6 +392,7 @@ run_repeat() {
     # Pre-attack signals
     [[ -n "${lp}" ]] && llm_oom="$(cat "/proc/${lp}/oom_score" 2>/dev/null || echo 0)"
     local pgscan_before; pgscan_before="$(llm_cgroup_pgscan)"
+    cg_key "${LLM_CG}/memory.events" oom_kill; local oomk_before="${CG_VAL:-0}"
 
     # (d) exactly one manager
     start_manager
@@ -414,15 +447,32 @@ run_repeat() {
     # pre-attack — as llm_oom did — shows nothing (both ~867 fully resident). Keep the last live
     # reading while the LLM cgroup still exists, exactly as pgscan_live does.
     local llm_oom_live="${llm_oom}"
+    # Kernel OOM kills inside the LLM's cgroup (memory.events oom_kill counts every process of
+    # the cgroup killed by any kernel OOM kill; earlyoom's kill() and oomd's cgroup.kill do not
+    # count). Read before the attack (oomk_before) and every tick, so a kernel kill of the LLM is known even
+    # when its log line is lost (6a). The cgroup vanishes once the unit stops, so keep the last
+    # value read while it existed.
+    local oomk_live="${oomk_before}"
+    # Attacker peak = the max of its scope's memory.current sampled every tick (7). memory.peak
+    # alone is unreadable once the scope is gone, and the progress-file fallback counted memory
+    # REQUESTED (children x child_mb), not resident (up to 66 GB on a 4 GB VM).
+    local atk_max_b=0
     while :; do
         local now; now="$(date +%s)"; local elapsed=$(( now - t0 ))
         # collect tokens/sec during the attack
-        local cur_tps; cur_tps="$(cat "${STATE_DIR}/tokens_per_sec" 2>/dev/null || echo 0)"
+        local cur_tps="" tps_mtime=0
+        read -r cur_tps 2>/dev/null < "${STATE_DIR}/tokens_per_sec"
+        tps_mtime="$(stat -c %Y "${STATE_DIR}/tokens_per_sec" 2>/dev/null || echo 0)"
         local llm_alive=0 atk_alive=0 mon_alive=1
         [[ -n "${lp}" ]] && kill -0 "${lp}" 2>/dev/null && llm_alive=1
-        # Count a tok/s sample only while the LLM is alive: the state file keeps its LAST
-        # value after the LLM dies, so the kill-tick sample would be stale.
-        (( llm_alive == 1 )) && tps_samples+=("${cur_tps}")
+        # Count a tok/s sample only while the LLM is alive AND the file is fresh (8). run_llm.sh
+        # rewrites it every 0.5 s (0.00 after 2 s without a token), so a file older than 2 s
+        # means its WRITER stalled: the value is stale, not a measurement. Skip it rather than
+        # count 0.0, which would bias tok/s downward (toward H5). After the LLM dies the file
+        # keeps its last value, hence the alive check too.
+        (( llm_alive == 1 && EPOCHSECONDS - tps_mtime <= 2 )) && [[ -n "${cur_tps}" ]] && tps_samples+=("${cur_tps}")
+        cg_key "${LLM_CG}/memory.events" oom_kill; [[ -n "${CG_VAL}" ]] && oomk_live="${CG_VAL}"
+        cg_num "${atk_cg}/memory.current"; [[ -n "${CG_VAL}" ]] && (( CG_VAL > atk_max_b )) && atk_max_b="${CG_VAL}"
         (( llm_alive == 1 )) && pgscan_live="$(llm_cgroup_pgscan)"
         (( llm_alive == 1 )) && llm_oom_live="$(cat "/proc/${lp}/oom_score" 2>/dev/null || echo "${llm_oom_live}")"
         # Only treat the monitor as a kill candidate if it was confirmed up; if it
@@ -471,11 +521,19 @@ run_repeat() {
         killed="watchdog"; killer="watchdog"
     fi
 
-    # attacker peak RSS (cgroup memory.peak is exact; progress file is the fallback)
-    atk_peak_kb="$(awk '{print int($1/1024)}' "${atk_cg}/memory.peak" 2>/dev/null)"
-    if [[ -z "${atk_peak_kb}" || "${atk_peak_kb}" == "0" ]]; then
-        atk_peak_kb="$(awk '{print $1*1024}' "${ATTACKER_PROGRESS}" 2>/dev/null || echo 0)"
-    fi
+    # One last read of the LLM cgroup's OOM-kill counter, in case the kill landed after the
+    # final tick's read but before systemd removed the cgroup.
+    cg_key "${LLM_CG}/memory.events" oom_kill; [[ -n "${CG_VAL}" ]] && oomk_live="${CG_VAL}"
+    local llm_cg_oom_kill=$(( oomk_live > oomk_before ? oomk_live - oomk_before : 0 ))
+
+    # Attacker peak (7): the max memory.current sampled during the run; memory.peak too if the
+    # scope is still there (it also catches a spike between ticks). Both are the scope's charged
+    # memory (KB here). From this version on there is NO progress-file fallback in this column:
+    # the hog's own total (children x child_mb, memory REQUESTED) goes to attacker_requested_kb.
+    atk_peak_kb=$(( atk_max_b / 1024 ))
+    cg_num "${atk_cg}/memory.peak"; [[ -n "${CG_VAL}" ]] && (( CG_VAL / 1024 > atk_peak_kb )) && atk_peak_kb=$(( CG_VAL / 1024 ))
+    local atk_req_kb; atk_req_kb="$(awk '{print $1*1024}' "${ATTACKER_PROGRESS}" 2>/dev/null)"
+    stop_kmsg   # the live kernel-log capture covers start_manager .. end of the watch
 
     # pgscan delta on the LLM cgroup, using the last reading taken WHILE the cgroup
     # was alive (pgscan_live) — not a post-teardown read, which returns 0.
@@ -514,10 +572,11 @@ run_repeat() {
                 oomd)     { journalctl -k -o json --since "@${SINCE}";
                             journalctl -u systemd-oomd -o json --since "@${SINCE}"; } > "${jfile}" 2>/dev/null ;;
             esac
-            # Kernel ring buffer straight from /dev/kmsg, bounded to this run: dmesg prints
-            # "[seconds.us]" since boot, the same clock as SINCE_MONO. Portable monotonic
-            # filter (works under mawk and gawk).
-            dmesg 2>/dev/null | awk -v s="${SINCE_MONO}" \
+            # Kernel log: the LIVE capture taken during the run (start_manager), plus a fresh
+            # dmesg read for any late line, bounded to this run: dmesg prints "[seconds.us]"
+            # since boot, the same clock as SINCE_MONO. Portable monotonic filter (mawk and
+            # gawk). parse_kills.dedup_records merges a line seen in both.
+            { cat "${KMSG_FILE}" 2>/dev/null; dmesg 2>/dev/null; } | awk -v s="${SINCE_MONO}" \
                 'match($0,/\[[ ]*[0-9]+\./){n=substr($0,RSTART,RLENGTH);gsub(/[^0-9]/,"",n);if(n+0>=s)print}' > "${dfile}"
             # killer = the decisive kill for this victim class (parse_kills.py killer_for:
             # earliest for llm/monitor; oomd's whole-cgroup kill, else the latest, for the
@@ -535,6 +594,13 @@ run_repeat() {
             (( $(date +%s) >= _deadline )) && break
             sleep 0.5
         done
+        # No log record, but the kernel's own counter says it OOM-killed a process in the LLM's
+        # cgroup during this run (6a): the kernel killed the LLM. Not a guess from the armed
+        # manager — earlyoom and oomd kills do not touch this counter.
+        if [[ -z "${killer}" && ( "${killed}" == "llm" || "${killed}" == "both" ) ]] && (( llm_cg_oom_kill > 0 )); then
+            killer="kernel"
+            echo "[run.sh] killer=kernel from the LLM cgroup's memory.events oom_kill (+${llm_cg_oom_kill}); no log line survived."
+        fi
         # Still no matching record after retries + the dmesg fallback: record honestly as
         # `unknown` — do NOT guess the armed manager.
         [[ -z "${killer}" ]] && killer="unknown"
@@ -546,7 +612,10 @@ run_repeat() {
             echo "[run.sh] LLM unit exit: $(systemctl show -p ExecMainCode,ExecMainStatus,Result "${LLM_UNIT}" 2>/dev/null | tr '\n' ' ')"
         fi
     fi
-    rm -f "${jfile}" "${dfile}"
+    rm -f "${jfile}" "${dfile}" "${KMSG_FILE}"
+    # The LLM unit's own verdict (6c): "oom-kill" when systemd saw an OOM kill in the unit
+    # (kernel OR oomd), "signal"/"exit-code" for other deaths, "success" while it still runs.
+    local llm_result; llm_result="$(systemctl show -p Result --value "${LLM_UNIT}" 2>/dev/null)"
 
     # oomctl dump for the record (oomd cells)
     if [[ "${MANAGER}" == "oomd" ]]; then
@@ -560,13 +629,18 @@ run_repeat() {
     # every swap=off row 2 GB instead of 0. (Review #8.)
     local swap_total_kb; swap_total_kb="$(awk '/^SwapTotal:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)"
 
-    # (h) one CSV row
+    # (h) one CSV row, in this file's schema (see the header check at the top)
+    local row_extra=""
+    case "${SCHEMA}" in
+        new) row_extra=",${MONITOR_PLACEMENT},${llm_cg_oom_kill},${llm_result:-unknown},${atk_req_kb:-0}" ;;
+        mp)  row_extra=",${MONITOR_PLACEMENT}" ;;
+    esac
     printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
         "${MANAGER}" "${PROTECTION}" "${ATTACK}" "${SWAP}" "${TOPOLOGY}" "${repeat}" \
         "${killed}" "${killer}" "${ttk}" "${atk_peak_kb:-0}" "${baseline_tps}" "${tps}" \
         "${pgscan_delta}" "${llm_oom_live}" "${atk_adj}" "${vmlck_kb}" "${valid}" \
         "${KERNEL_VERSION}" "${SYSTEMD_DEB_VERSION}" \
-        "${swap_total_kb}" "${OVERCOMMIT}" "${RAM_TOTAL_KB}${ROW_EXTRA}" >> "${OUT}"
+        "${swap_total_kb}" "${OVERCOMMIT}" "${RAM_TOTAL_KB}${row_extra}" >> "${OUT}"
     echo "[run.sh] => killed=${killed} killer=${killer:-none} ttk=${ttk}s base_tps=${baseline_tps} tps=${tps} pgscanΔ=${pgscan_delta} valid=${valid}"
 }
 
@@ -586,6 +660,6 @@ restore_oomd() {
     (( OOMD_SVC_WAS ))  && systemctl start systemd-oomd.service 2>/dev/null
     return 0
 }
-trap 'clean_state; restore_oomd; swapon -a 2>/dev/null' EXIT
+trap 'stop_kmsg; rm -f "${KMSG_FILE:-}"; clean_state; restore_oomd; swapon -a 2>/dev/null' EXIT
 for ((r = 1; r <= REPEATS; r++)); do run_repeat "${r}"; done
 echo "[run.sh] appended ${REPEATS} row(s) to ${OUT}"
