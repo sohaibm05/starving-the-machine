@@ -68,7 +68,7 @@ still to come.
 | **H2** — the managers differ in how easily they are steered | **INCONCLUSIVE** | victim rates gap 0.047 (within N=5 noise); the difference is *who decides* (H2 below) |
 | **H3** — mlock inverts across managers | **INCONCLUSIVE** (kill rate saturated) | mechanism measured: mlock cuts LLM-cgroup pgscan (27,109 vs 630,026) and keeps oom_score high (866 vs 724 live during the attack) |
 | **H4** — no single protection defends against all three | **SUPPORTED** | memory_min and mlock fail on LLM kills 5/5 in every many/off cell; oom_score_adj never *contains* the many/off attack: in the grid_v4 re-run every repeat outlived the 180 s cap (watchdog log), including the one row recorded as `attacker` |
-| **H5** — reclaim lowers tokens/sec vs the mlock baseline | **SUPPORTED** | Gate 1, 5 vs 5 repeats (`results/gate1` + `results/gate1_extra`): mmap median 0.41 vs mlock 14.81 tok/s, every mmap run below every mlock run, exact MWU p = 0.0079; grid paired ratio test p = 0.0225 (11 vs 2). mlock side = its baseline (hog killed) |
+| **H5** — reclaim lowers tokens/sec vs the mlock baseline | **SUPPORTED** | Gate 1, 5 vs 5 repeats (`results/gate1` + `results/gate1_extra`): mmap median 0.41 vs mlock 14.81 tok/s, every mmap run below every mlock run, exact MWU p = 0.0079; grid paired ratio test p = 0.0034 (12 vs 1). mlock side = its baseline (hog killed) |
 
 - **H2 in killer terms** (`grid_v3-analysis.md` §3): kernel arm — kernel 55 / watchdog 1;
   earlyoom arm — earlyoom 62 / kernel 8; oomd arm —
@@ -178,7 +178,7 @@ still to come.
    tok/s) was below every mlock run (11.79–15.17), exact Mann-Whitney p = 0.0079 (with 3 vs 3
    the floor had been 0.10, so we ran 2 more per mode). The limit is the comparator: mlock's
    figure is mostly after the hog was killed, so the cleanest contrast is mmap against its own
-   12.16 tok/s baseline (~30×). The grid's paired ratio test agrees (p = 0.0225).
+   12.16 tok/s baseline (~30×). The grid's paired ratio test agrees (p = 0.0034).
 6. **"Is oom_score_adj a defence?"** Against the kernel and earlyoom it keeps the LLM alive
    (0/20 deaths in many/off), but no manager then contains the attack in the run window — and
    oomd ignores oom_score_adj by design, so it is not a guaranteed defence anywhere (H4).

@@ -200,13 +200,13 @@ const row = (p, a, b, c) => [{ text: p, options: { bold: true } }, ...[a, b, c].
   options: { color: t.startsWith(X) ? HEX.accent6 : t.startsWith("LLM lives") ? "B26B00" : HEX.dk2, bold: t.startsWith(X) } }))];
 s.addTable([head,
   row("none", X, X, X),
-  row("oom_score_adj", L, L, "ignored by design"),
+  row("oom_score_adj", L, L, L + " *"),
   row("--avoid / ManagedOOMPreference", "n/a", X + " (by the kernel)", X + " (by the kernel)"),
   row("memory.min", X, X, X),
   row("mlock", X, X, X)],
   { x: 0.5, y: 1.25, w: 9.0, colW: [2.7, 2.1, 2.1, 2.1], fontSize: 13, fontFace: THEME.bodyFontFace,
     color: HEX.dk2, border: { type: "solid", pt: 0.75, color: "D5DAE0" }, fill: { color: HEX.lt1 }, rowH: 0.42, valign: "middle" });
-tb(s, "oom_score_adj saves the LLM from the score-based killers, but nothing then stops the attacker: all 20 repeats outlived the 180 s cap. oomd ignores the setting.", { x: 0.5, y: 4.15, w: 9, h: 0.75, fontSize: 13, italic: true, color: HEX.accent2, margin: 0 });
+tb(s, "oom_score_adj saves the LLM from the score-based killers, but nothing then stops the attacker: all 20 repeats outlived the 180 s cap. * oomd ignores the setting; the kernel backstop honours it.", { x: 0.5, y: 4.15, w: 9, h: 0.75, fontSize: 13, italic: true, color: HEX.accent2, margin: 0 });
 s.addNotes("Under oomd/many/swap-on/both the LLM died 1/5 with oom_score_adj (0/5 without). The many-hog swap-on cells of the per-process killers are a host DoS nobody contained.");
 
 // ---- 11. Mode B ---------------------------------------------------------------------------------------
@@ -234,7 +234,7 @@ s = pres.addSlide({ masterName: "DARK_TITLE", sectionTitle: "Close" });
 s.addText("mmap is the model's cover and its exposure", { placeholder: "title" });
 s.addText([
   { text: "Every manager configuration let a cross-user process get the LLM killed; no protection holds under all three.", options: { breakLine: true } },
-  { text: "Limits: N = 5 · saturated kill rates · one VM, one model · Gate 1's mlock side is its baseline · loop time-to-kill is an upper bound (kill_ttk_s fixes it from grid_v7 on).", options: { fontSize: 14 } },
+  { text: "Limits: N = 5 · saturated kill rates · one VM, one model · Gate 1's mlock side is its baseline · loop time-to-kill is unreliable: too short in grid_v3/v4, an upper bound later (kill_ttk_s fixes it from grid_v7 on).", options: { fontSize: 14 } },
 ], { placeholder: "body" });
 s.addNotes("Our own measurement errors were found and corrected along the way (killer-attribution.md): a retracted stale-clock explanation, two run.sh timing bugs, an earlier unknown-killer gap now closed (0 unknown in the grid). Every committed row is untouched; re-runs supersede.");
 
