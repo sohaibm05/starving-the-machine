@@ -243,3 +243,15 @@ script (`xref.py` → `xref-output.md`). Written up in `results/control/killer-a
 - Analyzer caveat now states the artifact is confined to the re-run cells; all 213
   `killed=attacker` rows elsewhere have a matching kill record.
 
+
+### Review round 2 (2026-11-24) — Parts A and B done, pushed
+- A: analysis command fixed in README + report (regenerating with it is byte-identical);
+  `analysis-report.v2.md` banner (kept in place: `results/v1/` is the first generation);
+  run_grid quota comment; run.sh timeout comment; viva Q21 (H3 falsifier).
+- B: run.sh — LLM-cgroup `memory.events oom_kill` fallback to `killer=kernel`, live
+  `stdbuf -oL dmesg --follow` capture to /var/tmp, `llm_unit_result`, sampled attacker peak +
+  `attacker_requested_kb` (26-column header for new files only), fresh-only tok/s (stale
+  samples skipped, NOT zeroed: zeroing would bias toward H5), `--child-mb` check, never-served
+  LLM → valid=0. measure_tokens: same freshness rule + test. hog_single: array growth + latent
+  overflow fix (built warning-free on the VM). monitor: WARN on rising edge (test: 7 → 1).
+- Not yet exercised end-to-end: the run.sh changes need a VM run (item 13).
