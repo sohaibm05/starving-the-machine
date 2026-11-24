@@ -147,7 +147,7 @@ only the child size:
 
 | child size | LLM died | otherwise | LLM live oom_score (median) | LLM tok/s (median) |
 | --- | --- | --- | --- | --- |
-| 64 MB | **3/3** (all kernel kills, ~18–20 s in) | — | 707 | 13.75 |
+| 64 MB | **3/3** (re-run `steer_sweep_v2.csv`: 3/3 again, all kernel kills, 17.6 and 19.2 s in where timed) | — | 707 | 13.75 |
 | 256 MB | 0/3 | watchdog 3/3 | 686 | 11.59 |
 | 512 MB | 0/3 | watchdog 3/3 | 686 | 6.53 |
 | 1024 MB | 0/3 | watchdog 3/3 | 691 | **0.00** |
@@ -195,7 +195,7 @@ were measured live during the attack:
 
 | | none (mmap) | mlock |
 | --- | --- | --- |
-| LLM `oom_score` (median) | 724 (swap off 718, on 722) | **866** (off 867, on 824) |
+| LLM `oom_score` (median of cell medians) | 724 (swap off 714, on 728) | **866** (off 867, on 824) |
 | LLM cgroup pgscan (median) | 630,026 | **27,109** |
 
 [FIGURE: fig5_h3_signals]
@@ -256,7 +256,7 @@ run when the kernel killed the hog; the mlock half was re-run with `OOMPolicy=co
 (`results/gate1_extra/gate1x-console.txt`).
 
 As secondary evidence, the grid's paired none-vs-mlock comparison of the fraction of baseline
-tok/s kept favours mlock in 11 of 13 matched cells (exact sign test p = 0.0225; medians 0.63 vs
+tok/s kept favours mlock in 12 of 13 matched cells (exact sign test p = 0.0034; medians 0.63 vs
 0.88). The grid's tok/s window ends at the kill, which dilutes the effect.
 
 [FIGURE: fig3_gate1_tokens]
