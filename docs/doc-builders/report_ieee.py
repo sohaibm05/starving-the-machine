@@ -25,26 +25,22 @@ COURSE = "Applied Operating Systems, Cyber Defense and AI Agents"
 # inline markup in p/abstract: **bold**, *italic*, `code`
 ABSTRACT = (
  "**Abstract:** A local large language model (LLM) served by llama.cpp maps its weight file "
- "read-only, so under memory pressure the kernel may evict those clean pages and re-fault them "
- "later. This paper asks whether an unprivileged, cross-user attacker can exploit that elasticity "
- "to make one of Linux's three out-of-memory (OOM) managers (the kernel OOM killer, earlyoom, and "
- "systemd-oomd) terminate the model, or the security monitor beside it, instead of the process "
- "actually exhausting memory. We evaluate a 62-cell grid (five repeats per cell) on a 4 GB virtual "
- "machine running a 1.5B-parameter model, crossing three managers, five protections, two attack "
- "strategies, two swap settings, and, for oomd, two monitoring topologies. An attacker that "
- "fragments its footprint into many small processes killed the unprotected model in every swap-off "
- "run, under every manager configuration, while a single large allocation never did (0 of 190). A "
- "dose-response sweep locates the mechanism: the victim flips between 64 MB and 256 MB children, far "
- "below the model's 1.2 GB start, because reclaim has already shrunk its resident set to roughly "
- "115 to 240 MB. No protection held under all three managers. `memory.min` and `mlock` lost the model "
- "in every many-process swap-off cell; `oom_score_adj` kept it alive but left the attack "
- "uncontained. The managers did not separate on how often the model died. They separated sharply on "
- "*which process made the kill* and *when*. `mlock` raised the model's badness score (866 vs 724) "
- "and cut its reclaim rate (27k vs 630k pages scanned), the inversion we predicted, though a "
- "saturated kill rate leaves that verdict at the signal level. Reclaim collapsed throughput from "
- "12.2 to a median 0.41 tokens per second, below `mlock` in every paired run (exact Mann-Whitney "
- "p = 0.0079). Memory mapping makes the model's size elastic, and that elasticity is at once its "
- "cover and its exposure."
+ "read-only, so under memory pressure the kernel may evict and later re-fault those clean pages. "
+ "We ask whether an unprivileged, cross-user attacker can exploit that elasticity to make one of "
+ "Linux's three out-of-memory (OOM) managers (the kernel OOM killer, earlyoom, and systemd-oomd) "
+ "kill the model, or the security monitor beside it, instead of the attacker. We evaluate a 62-cell "
+ "grid, five repeats each, on a 4 GB virtual machine running a 1.5B-parameter model, crossing "
+ "three managers, five protections, two attacks, two swap settings, and two oomd "
+ "topologies. Splitting the attacker's memory across many small processes killed the unprotected "
+ "model in every swap-off run under every manager configuration; a single large allocation never did "
+ "(0 of 190). A child-size sweep shows why: the victim flips between 64 MB and 256 MB "
+ "children, far below the model's 1.2 GB start, because reclaim has already shrunk it to roughly 115 "
+ "to 240 MB. No protection held under all three managers; `oom_score_adj` kept the model alive "
+ "but left the attack uncontained. The managers differed less in how often the model "
+ "died than in *which process made the kill*. `mlock` raised the model's badness score (866 vs 724) "
+ "and cut its reclaim (27k vs 630k pages scanned), as predicted, though saturated kill rates leave "
+ "that verdict at the signal level. Reclaim collapsed throughput from 12.2 to a median 0.41 tok/s, "
+ "below `mlock` in every run (Mann-Whitney p = 0.0079)."
 )
 KEYWORDS = ("**Keywords:** Out-of-memory killer, systemd-oomd, earlyoom, local LLM, memory mapping, "
  "cgroups v2, denial of service, Linux systems security.")
@@ -57,11 +53,11 @@ BLOCKS = [
   "that referee, it obtains a denial of service against the model, or against the monitor watching "
   "it, with no exploit and no privilege."),
  ("p","When an allocation cannot be satisfied, the kernel does not choose its victim at random. It "
-  "selects the task of greatest *badness*, a heuristic dominated by resident set size:"),
+  "selects the task of greatest *badness*, a heuristic dominated by resident set size [1]:"),
  ("eq","victim = argmax_t [ RSS(t) + swap(t) + oom_score_adj(t) ]"),
  ("p","This design is sound when the largest consumer is the culprit. It becomes a weapon when an "
   "attacker can arrange for an innocent process to present the largest resident set. Bossi *et al.* "
-  "demonstrated at DIMVA 2025 [1] that an unprivileged process can do exactly this against the kernel "
+  "demonstrated at DIMVA 2025 [2] that an unprivileged process can do exactly this against the kernel "
   "killer, by spreading its own memory across many small processes so that no single attacker process "
   "is the fattest. This paper does not repeat that result. It extends it along three axes that matter "
   "for modern deployments: (i) the victim is a *memory-mapped* LLM, whose resident set is elastic and "
@@ -73,6 +69,16 @@ BLOCKS = [
   "`mlock`), what is the balance between resisting the attack and preserving inference speed? The results "
   "indicate that memory mapping does not simply expose or protect the model. It does both, in opposite "
   "directions, depending on which manager is deciding."),
+ ("p","We test five hypotheses, each with the result that would falsify it. **H1:** under default "
+  "settings, the attack makes at least one manager kill the model instead of the attacker (falsified if "
+  "every manager always kills the attacker first). **H2:** the managers differ in how easily they are "
+  "steered, since the kernel killer and earlyoom share one signal and oomd uses another (falsified if all "
+  "three behave identically). **H3:** `mlock` cuts both ways: it raises the badness score, hurting the "
+  "model under the kernel killer and earlyoom, but reduces reclaim, helping it under oomd (falsified if "
+  "`mlock` moves the kill rate the same way under all three). **H4:** no single protection defends under "
+  "all three managers (falsified if one stops the kill under all three at no meaningful throughput cost). "
+  "**H5:** reclaiming the model's pages measurably lowers its throughput compared with `mlock` "
+  "(falsified if throughput is statistically unchanged)."),
 
  ("h1","II","METHODS"),
  ("h2","A","Architecture and Threat Model"),
@@ -83,23 +89,23 @@ BLOCKS = [
   "a same-user attacker could simply issue `kill -9` and the OOM question would not arise. The attacker "
   "only allocates memory. It never signals, traces, or reconfigures the victims."),
  ("figwide","fig0_architecture","Fig. 1. System and threat model. An unprivileged attacker in user.slice induces memory pressure; one of the three out-of-memory managers then selects and kills a victim in system.slice. The kernel killer and earlyoom rank by oom_score; systemd-oomd ranks by reclaim and kills a whole cgroup."),
- ("p","**The victim's weakness is its efficiency.** llama.cpp maps the weight file read-only, so the "
+ ("p","**The victim's weakness is its efficiency.** llama.cpp [3] maps the weight file read-only, so the "
   "weights are clean, file-backed page-cache pages rather than anonymous memory. Under pressure the "
   "kernel reclaims them first. This *lowers* the model's badness score, because its resident set "
   "shrinks, and simultaneously *slows* inference, because every token must now re-fault weights from "
   "disk. Locking the weights with `mlock` pins them: inference stays fast, but the model keeps a large, "
   "fixed resident set and a high badness score, and its reclaim activity, the very signal systemd-oomd "
   "ranks on, drops to near zero."),
- ("p","**The three referees do not agree.** The kernel killer and earlyoom select the process with the "
+ ("p","**The three referees do not agree.** The kernel killer and earlyoom [4] select the process with the "
   "highest badness score; earlyoom merely polls free memory about ten times a second and fires earlier. "
-  "systemd-oomd is categorically different. It watches only cgroups that opt in, acts when a group's "
+  "systemd-oomd [5] is categorically different. It watches only cgroups that opt in, acts when a group's "
   "pressure-stall information crosses a threshold, and then kills an entire descendant cgroup, the one "
   "with the most reclaim activity, not the highest score. It never reads `oom_score_adj` at all. The "
   "same attack can therefore succeed against one manager and fail against another, and a protection "
   "that steers one is invisible to the next."),
  ("h2","B","Experimental Setup"),
  ("p","**Platform.** All trials ran in a VirtualBox virtual machine: Ubuntu 26.04.1, kernel "
-  "7.0.0-43-generic, systemd 259.9-0ubuntu0.1 (with CVE-2026-15059 patched), four virtual CPUs, "
+  "7.0.0-43-generic, systemd 259.9-0ubuntu0.1 (with CVE-2026-15059 [6] patched), four virtual CPUs, "
   "4,003,912 kB of RAM, `vm.overcommit_memory=1`, and a 1 GB swap file toggled per cell. Every control "
   "is recorded on every result row."),
  ("p","**Victim model.** Qwen2.5-1.5B-Instruct, quantized to Q4_K_M, run on CPU by llama.cpp build "
@@ -124,7 +130,7 @@ BLOCKS = [
   "is the earliest matching record across the kernel journal, the daemon journal, and `dmesg`. A "
   "livelock watchdog in `system.slice` ends any attacker scope older than its cap; such rows are "
   "recorded as a harness rescue, not a defence. Kill rates carry Wilson 95% confidence intervals; "
-  "Gate 1 uses an exact two-sided Mann-Whitney test; paired grid comparisons use an exact sign test."),
+  "the throughput experiment (Section III-G) uses an exact two-sided Mann-Whitney test; paired grid comparisons use an exact sign test."),
  ("p","**Integrity controls.** Three checks guard against crediting the attack with kills the design "
   "would have produced anyway. First, a not-largest-process control: one hog was grown past the model "
   "(3.53 GB vs 1.21 GB), and the kernel correctly killed the hog. Second, the oomd victim-selection "
@@ -142,8 +148,8 @@ BLOCKS = [
   "*configuration*, not every manager *deciding*. Of the 75 swap-off model deaths, earlyoom made 15 and "
   "the kernel killer 60; oomd made none, because with swap off it never fires, and the always-present "
   "kernel backstop acts first. In other words, installing oomd does not protect the model. It simply "
-  "changes which process pulls the trigger. The hypothesis requires only that one manager kill the "
-  "model, and two of them do so directly, so the finding stands."),
+  "changes which process pulls the trigger. H1 requires only that one manager kill the "
+  "model, and two of them do so directly, so H1 is supported."),
  ("fig","fig1_kill_rate_heatmap","Fig. 2. Model kills per measured cell. Rows: manager, protection, and oomd topology; columns: attack strategy crossed with swap. Kills concentrate entirely in the many-process, swap-off column."),
  ("h2","B","Fragmentation Below the Reclaimed Size"),
  ("p","Why does splitting the attack succeed where one large hog fails? In the many-process cells the "
@@ -168,7 +174,8 @@ BLOCKS = [
   "every kill was the kernel backstop or the watchdog, never oomd. Topology flips the *killer* but not "
   "the *victim*: in the five swap-on single-hog pairs the kernel made all 25 kills when only the "
   "victim's slice was watched, while oomd made 23 of 25 when both were. The attacker died either way, "
-  "and topology changed the model-kill rate in 0 of 15 measured pairs."),
+  "and topology changed the model-kill rate in 0 of 15 measured pairs. H2 is therefore inconclusive: the managers did not differ in how often the "
+  "model died, only in which of them decided."),
  ("table","TABLE I. KILLS ATTRIBUTED PER MANAGER ARM",
    ["Manager arm","Attributed killer and count"],
    [["Kernel","kernel 55 · watchdog 1"],
@@ -182,7 +189,7 @@ BLOCKS = [
   "no protection can move it. The two underlying signals, measured live during the attack, behave "
   "exactly as predicted (Table II): `mlock` raises the model's badness and slashes its reclaim in both "
   "swap settings. The mechanism holds; a design that did not saturate the kill rate would be needed to "
-  "show it changes who dies."),
+  "show it changes who dies, so H3 remains inconclusive."),
  ("table","TABLE II. THE TWO SIGNALS UNDERLYING mlock's INVERSION",
    ["Signal (median)","None (mmap)","mlock"],
    [["Model oom_score","724","866"],
@@ -194,10 +201,10 @@ BLOCKS = [
   "single process. The preference settings (`--avoid`, `ManagedOOMPreference=avoid`) lose it 5/5 in the "
   "same cells, because the kills are made by the kernel backstop, which ignores both. `oom_score_adj` "
   "keeps the model alive, with zero deaths in those cells, but then no manager contains the attack: in the "
-  "re-run every attacker scope was still alive past the 180-second cap, and 17 of 20 repeats reached "
+  "re-run with the corrected harness (Section V), every attacker scope was still alive past the 180-second cap, and 17 of 20 repeats reached "
   "the harness timeout. And `oom_score_adj` is no guarantee under oomd, which ignores it by design; "
   "there the model still died 1/5. Each protection fails under at least one manager, and the one that "
-  "saves the model does not stop the attack."),
+  "saves the model does not stop the attack. H4 is supported."),
  ("h2","F","systemd-oomd and the Blinded Monitor"),
  ("p","Our proposal predicted that oomd would *expose* the mmapped model, since it ranks on reclaim. In "
   "the grid's victim-only cells it never did (0/25): the monitored slice's pressure stayed far below the "
@@ -216,7 +223,7 @@ BLOCKS = [
   "12.16 tok/s baseline to a median of 0.41 tok/s, with about 73% of its weight pages evicted. The "
   "`mlock` configuration held a median of 14.81 tok/s, roughly thirty times faster. Every mmap run lies "
   "below every mlock run, giving an exact two-sided Mann-Whitney p = 0.0079, the smallest value this "
-  "design can produce. As secondary evidence, the grid's paired comparison of retained throughput "
+  "design can produce, so H5 is supported. As secondary evidence, the grid's paired comparison of retained throughput "
   "favours mlock in 12 of 13 matched cells (sign test p = 0.0034). One caveat is stated honestly: the "
   "mlock figure is largely measured after the kernel had killed the hog, so it is an mlock *baseline* "
   "rather than mlock under sustained pressure."),
@@ -238,7 +245,7 @@ BLOCKS = [
   "losses. Any honest assessment of OOM resilience for an interactive model must report both."),
  ("h1","V","LIMITATIONS AND THREATS TO VALIDITY"),
  ("p","**Statistical power.** The design uses five repeats per cell (three per size in the sweep, five "
-  "per mode in Gate 1), so the confidence intervals are wide. The kill rate is also saturated by attack "
+  "per mode in the throughput experiment), so the confidence intervals are wide. The kill rate is also saturated by attack "
   "and swap, which is itself the reason the kill-rate falsifier for H3 cannot be applied: only the "
   "underlying signals could be tested, not the rate at which the victim changes."),
  ("p","**Kill attribution, and two harness defects found and fixed.** We never credit the armed manager "
@@ -272,7 +279,8 @@ BLOCKS = [
   "smaller than the model's *reclaimed* size. The kernel killer and earlyoom kill the model directly; "
   "with oomd installed, the kernel backstop does. The managers differ less in how often the model dies "
   "than in which process kills it and when. Every protection fails under at least one manager, and the "
-  "one that keeps the model alive leaves the attack running. Memory mapping makes the model's size "
+  "one that keeps the model alive leaves the attack running. Of our five hypotheses, H1, H4, and H5 are supported, while H2 and H3 "
+  "remain inconclusive. Memory mapping makes the model's size "
   "elastic, and that elasticity is simultaneously its cover and its exposure."),
  ("p","Future work must widen the evidence and sharpen the defence. Larger repeat counts and a kill-rate "
   "design that is not saturated would let the `mlock` inversion be tested at the level of who dies, not "
@@ -282,11 +290,11 @@ BLOCKS = [
   "single cgroup may present so that elasticity can no longer be weaponized."),
 
  ("refs",[
-   "L. Bossi, D. Mammone, M. Carminati, S. Zanero, and S. Longari, \"Linux Hurt Itself in Its Confusion! Exploiting Out-of-Memory Killer for Confusion Attacks via Heuristic Manipulation,\" in Proc. Detection of Intrusions and Malware, and Vulnerability Assessment (DIMVA), LNCS, Springer, 2025, pp. 195-215, doi: 10.1007/978-3-031-97623-0_12.",
    "The Linux Kernel, \"mm/oom_kill.c: out_of_memory() and oom_badness(),\" Linux source tree, v7.0, 2026.",
+   "L. Bossi, D. Mammone, M. Carminati, S. Zanero, and S. Longari, \"Linux Hurt Itself in Its Confusion! Exploiting Out-of-Memory Killer for Confusion Attacks via Heuristic Manipulation,\" in Proc. Detection of Intrusions and Malware, and Vulnerability Assessment (DIMVA), LNCS, Springer, 2025, pp. 195-215, doi: 10.1007/978-3-031-97623-0_12.",
+   "G. Gerganov and contributors, \"llama.cpp,\" GitHub repository, build b4762. [Online]. Available: https://github.com/ggml-org/llama.cpp",
    "rfjakob, \"earlyoom: Early OOM Daemon for Linux,\" GitHub repository. [Online]. Available: https://github.com/rfjakob/earlyoom",
    "The systemd Project, \"systemd-oomd.service(8) and systemd.resource-control(5),\" manual pages, v259.",
-   "G. Gerganov and contributors, \"llama.cpp,\" GitHub repository, build b4762. [Online]. Available: https://github.com/ggml-org/llama.cpp",
    "\"CVE-2026-15059: systemd-oomd path-traversal process termination via the IPC interface,\" 2026. [Online]. Available: https://security-tracker.debian.org/tracker/CVE-2026-15059",
  ]),
 ]
