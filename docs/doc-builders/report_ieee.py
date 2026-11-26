@@ -24,7 +24,7 @@ COURSE = "Applied Operating Systems, Cyber Defense and AI Agents"
 #              fig(name,caption), table(caption, headers, rows), refs(list)
 # inline markup in p/abstract: **bold**, *italic*, `code`
 ABSTRACT = (
- "**Abstract—**A local large language model (LLM) served by llama.cpp maps its weight file "
+ "**Abstract:** A local large language model (LLM) served by llama.cpp maps its weight file "
  "read-only, so under memory pressure the kernel may evict those clean pages and re-fault them "
  "later. This paper asks whether an unprivileged, cross-user attacker can exploit that elasticity "
  "to make one of Linux's three out-of-memory (OOM) managers (the kernel OOM killer, earlyoom, and "
@@ -46,7 +46,7 @@ ABSTRACT = (
  "p = 0.0079). Memory mapping makes the model's size elastic, and that elasticity is at once its "
  "cover and its exposure."
 )
-KEYWORDS = ("**Keywords—**Out-of-memory killer, systemd-oomd, earlyoom, local LLM, memory mapping, "
+KEYWORDS = ("**Keywords:** Out-of-memory killer, systemd-oomd, earlyoom, local LLM, memory mapping, "
  "cgroups v2, denial of service, Linux systems security.")
 
 BLOCKS = [
@@ -305,6 +305,28 @@ def page(section):
     section.top_margin = Inches(0.7); section.bottom_margin = Inches(0.7)
     section.left_margin = Inches(0.62); section.right_margin = Inches(0.62)
 
+ZW = "\u200b"   # zero-width space: an invisible point where Word may wrap a line
+def breakable(s):
+    """Let Word wrap long identifiers/URLs instead of stretching the justified line around them."""
+    import re
+    s = re.sub(r"([_./=])", r"\1" + ZW, s)                    # after _ . / =   (oom_score_adj, memory.min)
+    s = re.sub(r"([a-z])([A-Z])", r"\1" + ZW + r"\2", s)      # camelCase       (Managed|OOM)
+    s = re.sub(r"([A-Z])([A-Z][a-z])", r"\1" + ZW + r"\2", s) # acronym+word    (OOM|Preference)
+    return s
+
+def enable_hyphenation(doc):
+    """Word's automatic hyphenation: in narrow justified columns this is what stops wide word gaps."""
+    settings = doc.settings.element
+    def el(tag, val):
+        e = OxmlElement(tag); e.set(qn("w:val"), val); return e
+    new = [el("w:autoHyphenation", "true"), el("w:consecutiveHyphenLimit", "2"),
+           el("w:doNotHyphenateCaps", "true")]          # never split OOM, LLM, headings
+    anchor = settings.find(qn("w:defaultTabStop"))      # schema order: these follow defaultTabStop
+    if anchor is not None:
+        for e in reversed(new): anchor.addnext(e)
+    else:
+        for e in new: settings.append(e)
+
 def add_runs(p, text, size=BODY_PT):
     import re
     i=0
@@ -313,7 +335,7 @@ def add_runs(p, text, size=BODY_PT):
             r=p.add_run(text[i:m.start()]); r.font.size=Pt(size); r.font.name="Times New Roman"
         t=m.group(0)
         if t.startswith("**"): r=p.add_run(t[2:-2]); r.bold=True
-        elif t.startswith("`"): r=p.add_run(t[1:-1]); r.font.name="Consolas"; r.font.size=Pt(size-1); i=m.end(); r.font.size=Pt(size-1); continue
+        elif t.startswith("`"): r=p.add_run(breakable(t[1:-1])); r.font.name="Consolas"; r.font.size=Pt(size-1); i=m.end(); continue
         else: r=p.add_run(t[1:-1]); r.italic=True
         r.font.size=Pt(size);
         if not t.startswith("`"): r.font.name="Times New Roman"
@@ -323,6 +345,7 @@ def add_runs(p, text, size=BODY_PT):
 
 def build_docx():
     doc=Document()
+    enable_hyphenation(doc)
     st=doc.styles["Normal"]; st.font.name="Times New Roman"; st.font.size=Pt(BODY_PT)
     s0=doc.sections[0]; page(s0); set_cols(s0,1)
     # title block (single column)
@@ -386,6 +409,8 @@ def build_docx():
                 rp=doc.add_paragraph(); rp.alignment=WD_ALIGN_PARAGRAPH.JUSTIFY
                 rp.paragraph_format.left_indent=Inches(0.18); rp.paragraph_format.first_line_indent=Inches(-0.18)
                 rp.paragraph_format.space_after=Pt(2)
+                import re
+                ref=re.sub(r"\S{14,}", lambda m: breakable(m.group()), ref)   # long URLs / identifiers only
                 rr=rp.add_run(f"[{i}]  {ref}"); rr.font.size=Pt(8); rr.font.name="Times New Roman"
     doc.save(OUT_DOCX)
     print("wrote", OUT_DOCX)
@@ -412,7 +437,7 @@ def build_html():
     h1.title{{font-size:21px;text-align:center;margin:0 0 6px;line-height:1.15}}
     .auth{{text-align:center;font-size:13px}} .affil{{text-align:center;font-style:italic;font-size:12px}}
     .course{{text-align:center;font-style:italic;font-size:11px;color:#555;margin-bottom:12px}}
-    .cols{{column-count:2;column-gap:22px;text-align:justify;font-size:12.5px;line-height:1.34}}
+    .cols{{column-count:2;column-gap:22px;text-align:justify;hyphens:auto;font-size:12.5px;line-height:1.34}}
     .cols p{{margin:0 0 6px;text-indent:1.2em}} .abs{{font-size:11.5px}} .abs p{{text-indent:0}}
     h2.sec{{text-align:center;font-size:13px;margin:12px 0 4px;break-after:avoid}}
     h3.sub{{font-style:italic;font-size:12.5px;margin:7px 0 3px;break-after:avoid}}
@@ -426,7 +451,7 @@ def build_html():
     table.t th,table.t td{{border:1px solid #333;padding:2px 5px}} table.t th{{text-align:center}}
     .refs{{font-size:10.5px}} .refs p{{text-indent:-1.4em;margin:0 0 2px 1.4em}}
     h2.refh{{text-align:center;font-size:13px;margin:12px 0 4px}}
-    </style><div class="page">""")
+    </style><div class="page" lang="en">""")
     out.append(f'<h1 class="title">{html.escape(TITLE)}</h1>')
     out.append(f'<div class="auth">{html.escape(AUTHORS)}</div>')
     out.append(f'<div class="affil">{html.escape(AFFIL)}</div>')
